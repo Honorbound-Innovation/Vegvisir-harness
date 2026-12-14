@@ -1056,12 +1056,7 @@ impl ProviderRegistry {
                 let ready = if provider.auth_type == "none" {
                     true
                 } else if provider.name == "openai-sso" {
-                    let auth_root = provider
-                        .metadata
-                        .get("auth_root")
-                        .and_then(Value::as_str)
-                        .map(PathBuf::from);
-                    crate::openai_sso::OpenAISsoAuthStore::new(auth_root)
+                    crate::openai_sso::OpenAISsoAuthStore::from_metadata(&provider.metadata)
                         .load()
                         .ok()
                         .flatten()

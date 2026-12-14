@@ -38,44 +38,83 @@ pub struct OpenAISsoAuthStore {
 
 impl OpenAISsoAuthStore {
     pub fn new(root: Option<PathBuf>) -> Self {
-        let root = root
-            .or_else(|| std::env::var_os("VEGVISIR_HOME").map(PathBuf::from))
-            .unwrap_or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join(".vegvisir")
-            });
-        let path = root.join("auth").join("openai_sso.json");
+        let root = root.unwrap_or_else(crate::memory::default_vegvisir_data_root);
+        let path = auth_store_path(&root);
         Self { root, path }
     }
 
+    pub fn from_metadata(metadata: &BTreeMap<String, Value>) -> Self {
+        Self::new(
+            metadata
+                .get("auth_root")
+                .and_then(Value::as_str)
+                .filter(|root| !root.trim().is_empty())
+                .map(PathBuf::from),
+        )
+    }
+
     pub fn load(&self) -> anyhow::Result<Option<OpenAISsoTokens>> {
-        if !self.path.exists() {
-            return Ok(None);
-        }
-        let data: Value = serde_json::from_str(&fs::read_to_string(&self.path)?)?;
-        Ok(Some(OpenAISsoTokens::from_store_json(&data)?))
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        Ok(Some(OpenAISsoTokens::from_store_json(
+            &serde_json::from_slice(&bytes)?,
+        )?))
+    }
+
+    // Keep the lock on a stable sibling inode. The credential file is atomically replaced.
+    fn lock(&self) -> anyhow::Result<fs::File> {
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(self.root.join("auth"))?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(self.path.with_extension("lock"))?;
+        file.lock()?;
+        Ok(file)
     }
 
     pub fn save(&self, tokens: &OpenAISsoTokens) -> anyhow::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&self.path, serde_json::to_string_pretty(&tokens.as_json())?)?;
-        #[cfg(unix)]
+        let _lock = self.lock()?;
+        self.save_locked(tokens)
+    }
+
+    fn save_locked(&self, tokens: &OpenAISsoTokens) -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        if tokens.access_token.trim().is_empty()
+            || tokens.refresh_token.trim().is_empty()
+            || tokens.account_id.trim().is_empty()
         {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o600));
+            anyhow::bail!(
+                "Refusing to replace the saved OpenAI SSO session with incomplete credentials."
+            );
         }
+        let dir = self.root.join("auth");
+        let mut temp = tempfile::NamedTempFile::new_in(&dir)?;
+        temp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))?;
+        serde_json::to_writer_pretty(temp.as_file_mut(), &tokens.as_json())?;
+        temp.as_file().sync_all()?;
+        temp.persist(&self.path)?;
+        fs::File::open(dir)?.sync_all()?;
         Ok(())
     }
 
     pub fn clear(&self) -> anyhow::Result<()> {
-        if self.path.exists() {
-            fs::remove_file(&self.path)?;
+        let _lock = self.lock()?;
+        match fs::remove_file(&self.path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
         }
-        Ok(())
     }
 
     pub fn status(&self) -> String {
@@ -92,7 +131,8 @@ impl OpenAISsoAuthStore {
                     tokens.account_id, suffix
                 )
             }
-            _ => "OpenAI SSO is not logged in. Run /auth openai-sso.".to_string(),
+            Err(_) => "OpenAI SSO could not read the saved session. Check file permissions or use /auth openai-sso --force.".to_string(),
+            Ok(None) => "OpenAI SSO is not logged in. Run /auth openai-sso.".to_string(),
         }
     }
 }
@@ -241,6 +281,7 @@ pub fn exchange_code_with_issuer(
 ) -> anyhow::Result<OpenAISsoTokens> {
     let url = format!("{}/oauth/token", issuer.trim_end_matches('/'));
     let data: Value = ureq::post(&url)
+        .timeout(Duration::from_secs(30))
         .set("Content-Type", "application/x-www-form-urlencoded")
         .send_form(&[
             ("grant_type", "authorization_code"),
@@ -251,12 +292,13 @@ pub fn exchange_code_with_issuer(
         ])
         .map_err(|error| match error {
             ureq::Error::Status(code, response) => {
-                let detail = response.into_string().unwrap_or_default();
-                anyhow::anyhow!(
-                    "OpenAI SSO token request failed: {} {}",
-                    code,
-                    detail.chars().take(300).collect::<String>()
-                )
+                let needs_login = response.into_json::<Value>().ok()
+                    .is_some_and(|body| body["error"] == "invalid_grant");
+                if needs_login {
+                    anyhow::anyhow!("OpenAI SSO grant is no longer valid. Run /auth openai-sso --force.")
+                } else {
+                    anyhow::anyhow!("OpenAI SSO token request failed (HTTP {code}). Saved credentials were left in place.")
+                }
             }
             other => anyhow::anyhow!("OpenAI SSO token request failed: {other}"),
         })?
@@ -291,11 +333,7 @@ pub fn exchange_code_with_issuer(
 pub fn load_fresh_tokens_for_metadata(
     metadata: &BTreeMap<String, Value>,
 ) -> anyhow::Result<OpenAISsoTokens> {
-    let root = metadata
-        .get("auth_root")
-        .and_then(Value::as_str)
-        .map(PathBuf::from);
-    load_fresh_tokens_from_store(OpenAISsoAuthStore::new(root), ISSUER)
+    load_fresh_tokens_from_store(OpenAISsoAuthStore::from_metadata(metadata), ISSUER)
 }
 
 pub fn load_fresh_tokens_from_store(
@@ -320,8 +358,22 @@ pub fn refresh(
     store: &OpenAISsoAuthStore,
     issuer: &str,
 ) -> anyhow::Result<OpenAISsoTokens> {
+    // A TUI, desktop bridge, and child processes can all notice expiry together.
+    // Re-read after acquiring the lock so only one spends the rotating refresh token.
+    let _lock = store.lock()?;
+    let Some(current) = store.load()? else {
+        anyhow::bail!("OpenAI SSO is logged out. Run /auth openai-sso.");
+    };
+    if current.account_id != tokens.account_id {
+        anyhow::bail!("OpenAI SSO account changed during refresh. Retry the request.");
+    }
+    if current.refresh_token != tokens.refresh_token || current.access_token != tokens.access_token
+    {
+        return Ok(current);
+    }
     let url = format!("{}/oauth/token", issuer.trim_end_matches('/'));
     let data: Value = ureq::post(&url)
+        .timeout(Duration::from_secs(30))
         .set("Content-Type", "application/x-www-form-urlencoded")
         .send_form(&[
             ("client_id", CLIENT_ID),
@@ -330,12 +382,13 @@ pub fn refresh(
         ])
         .map_err(|error| match error {
             ureq::Error::Status(code, response) => {
-                let detail = response.into_string().unwrap_or_default();
-                anyhow::anyhow!(
-                    "OpenAI SSO token request failed: {} {}",
-                    code,
-                    detail.chars().take(300).collect::<String>()
-                )
+                let needs_login = response.into_json::<Value>().ok()
+                    .is_some_and(|body| body["error"] == "invalid_grant");
+                if needs_login {
+                    anyhow::anyhow!("OpenAI SSO grant is no longer valid. Run /auth openai-sso --force.")
+                } else {
+                    anyhow::anyhow!("OpenAI SSO token request failed (HTTP {code}). Saved credentials were left in place.")
+                }
             }
             other => anyhow::anyhow!("OpenAI SSO token request failed: {other}"),
         })?
@@ -349,17 +402,19 @@ pub fn refresh(
         access_token: data
             .get("access_token")
             .and_then(Value::as_str)
-            .unwrap_or(&tokens.access_token)
+            .filter(|value| !value.trim().is_empty())
+            .ok_or_else(|| anyhow::anyhow!("OpenAI SSO refresh omitted access_token."))?
             .to_string(),
         refresh_token: data
             .get("refresh_token")
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
             .unwrap_or(&tokens.refresh_token)
             .to_string(),
         account_id: tokens.account_id,
         last_refresh: now_seconds(),
     };
-    store.save(&refreshed)?;
+    store.save_locked(&refreshed)?;
     Ok(refreshed)
 }
 
@@ -563,4 +618,86 @@ fn now_seconds() -> f64 {
 
 pub fn auth_store_path(root: impl AsRef<Path>) -> PathBuf {
     root.as_ref().join("auth").join("openai_sso.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Arc, Barrier};
+
+    fn expired() -> OpenAISsoTokens {
+        OpenAISsoTokens {
+            access_token: format!("example.{}.test", URL_SAFE_NO_PAD.encode(br#"{"exp":1}"#)),
+            refresh_token: "synthetic-refresh".into(),
+            account_id: "synthetic-account".into(),
+            id_token: String::new(),
+            last_refresh: 1.0,
+        }
+    }
+
+    #[test]
+    fn simultaneous_refresh_rotates_once_and_survives_reopen() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let store = OpenAISsoAuthStore::new(Some(tmp.path().into()));
+        store.save(&expired())?;
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let issuer = format!("http://{}", server.server_addr());
+        let barrier = Arc::new(Barrier::new(3));
+        let mut workers = Vec::new();
+        for _ in 0..2 {
+            let (store, issuer, barrier) = (store.clone(), issuer.clone(), barrier.clone());
+            workers.push(thread::spawn(move || {
+                let stale = store.load().unwrap().unwrap();
+                barrier.wait();
+                refresh(stale, &store, &issuer)
+            }));
+        }
+        barrier.wait();
+        let request = server.recv_timeout(Duration::from_secs(5))?.unwrap();
+        assert_eq!(request.url(), "/oauth/token");
+        request.respond(tiny_http::Response::from_string(
+            r#"{"access_token":"new-access","refresh_token":"rotated"}"#,
+        ))?;
+        for worker in workers {
+            assert_eq!(worker.join().unwrap()?.refresh_token, "rotated");
+        }
+        assert!(server.try_recv()?.is_none());
+        assert_eq!(store.path.metadata()?.permissions().mode() & 0o777, 0o600);
+        let reopened = OpenAISsoAuthStore::new(Some(tmp.path().into()));
+        assert_eq!(
+            load_fresh_tokens_from_store(reopened, &issuer)?.access_token,
+            "new-access"
+        );
+        assert!(server.try_recv()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn failed_refresh_preserves_credentials_and_logout_wins_over_stale_worker() -> anyhow::Result<()>
+    {
+        let tmp = tempfile::tempdir()?;
+        let store = OpenAISsoAuthStore::new(Some(tmp.path().into()));
+        store.save(&expired())?;
+        let original = fs::read(&store.path)?;
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let issuer = format!("http://{}", server.server_addr());
+        let responder = thread::spawn(move || {
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            req.respond(tiny_http::Response::from_string(
+                r#"{"refresh_token":"incomplete"}"#,
+            ))
+            .unwrap();
+        });
+        assert!(load_fresh_tokens_from_store(store.clone(), &issuer).is_err());
+        responder.join().unwrap();
+        assert_eq!(fs::read(&store.path)?, original);
+        store.clear()?;
+        assert!(refresh(expired(), &store, &issuer).is_err());
+        assert!(store.load()?.is_none());
+        Ok(())
+    }
 }

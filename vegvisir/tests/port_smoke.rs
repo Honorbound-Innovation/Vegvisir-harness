@@ -2752,6 +2752,26 @@ fn app_openai_sso_availability_uses_data_root() -> anyhow::Result<()> {
             .map(str::to_string),
         Some(home.display().to_string())
     );
+    let path = home.join("auth/openai_sso.json");
+    let original = fs::read(&path)?;
+    assert!(
+        app.execute_command("/auth openai-sso")?
+            .unwrap()
+            .contains("logged in")
+    );
+    drop(app);
+    let other = tmp.path().join("second-workspace");
+    fs::create_dir_all(&other)?;
+    let mut reopened = TuiApplication::with_data_root(&other, &home)?;
+    assert!(
+        reopened
+            .execute_command("/auth openai-sso")?
+            .unwrap()
+            .contains("acct-rooted")
+    );
+    assert_eq!(fs::read(&path)?, original);
+    reopened.execute_command("/auth openai-sso-logout")?;
+    assert!(!path.exists());
     Ok(())
 }
 

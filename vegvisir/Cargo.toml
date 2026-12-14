@@ -44,6 +44,7 @@ serde_json = "1"
 serde_yaml = "0.9"
 skiller = { path = "../components/skiller" }
 sha2 = "0.10"
+tempfile = "3"
 tiny_http = "0.12"
 tiktoken-rs = "0.6"
 unicode-width = "0.2"
@@ -51,6 +52,3 @@ ureq = { version = "2", features = ["json"] }
 urlencoding = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 walkdir = "2"
-
-[dev-dependencies]
-tempfile = "3"

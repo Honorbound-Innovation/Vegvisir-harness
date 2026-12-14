@@ -1684,12 +1684,31 @@ impl TuiApplication {
         format!("{content}\n\n{context}")
     }
 
-    fn openai_sso_status(&self) -> String {
-        crate::openai_sso::OpenAISsoAuthStore::new(Some(self.data_root.clone())).status()
+    fn openai_sso_store(&self) -> crate::openai_sso::OpenAISsoAuthStore {
+        self.provider_registry
+            .get("openai-sso")
+            .map(|provider| {
+                crate::openai_sso::OpenAISsoAuthStore::from_metadata(&provider.metadata)
+            })
+            .unwrap_or_else(|| {
+                crate::openai_sso::OpenAISsoAuthStore::new(Some(self.data_root.clone()))
+            })
     }
 
-    fn openai_sso_login(&self) -> String {
-        crate::openai_sso::login(Some(self.data_root.clone()), true, Duration::from_secs(300))
+    fn openai_sso_status(&self) -> String {
+        self.openai_sso_store().status()
+    }
+
+    fn openai_sso_login(&self, force: bool) -> String {
+        let store = self.openai_sso_store();
+        if !force {
+            match store.load() {
+                Ok(None) => {}
+                Ok(Some(_)) => return store.status(),
+                Err(_) => return store.status(),
+            }
+        }
+        crate::openai_sso::login(Some(store.root), true, Duration::from_secs(300))
             .unwrap_or_else(|error| error.to_string())
     }
 

@@ -556,13 +556,10 @@ impl TuiApplication {
                     "project override"
                 }
             );
-            if self
-                .openai_sso_status()
-                .starts_with("OpenAI SSO is logged in")
-            {
+            if self.openai_sso_store().load()?.is_some() {
                 return Ok(selected);
             }
-            let auth_result = self.openai_sso_login();
+            let auth_result = self.openai_sso_login(false);
             return Ok(format!("{selected}\n{auth_result}"));
         }
         let notice = api_key_notice(&provider);
@@ -658,14 +655,15 @@ impl TuiApplication {
 
     pub(crate) fn auth_command(&self, args: &[String]) -> String {
         let Some(provider_name) = args.first() else {
-            return "Usage: /auth <provider>. Example: /auth openai, /auth openai-sso, /auth openai-sso-status, or /auth openai-sso-logout".to_string();
+            return "Usage: /auth <provider>. Example: /auth openai, /auth openai-sso [--force], /auth openai-sso-status, or /auth openai-sso-logout".to_string();
         };
         if provider_name == "openai-sso-status" {
             return self.openai_sso_status();
         }
         if provider_name == "openai-sso-logout" {
-            let _ =
-                crate::openai_sso::OpenAISsoAuthStore::new(Some(self.data_root.clone())).clear();
+            if let Err(error) = self.openai_sso_store().clear() {
+                return format!("Could not remove OpenAI SSO auth: {error}");
+            }
             return "OpenAI SSO auth removed from Vegvisir.".to_string();
         }
         let Some(provider) = self.provider_registry.get(provider_name) else {
@@ -678,7 +676,7 @@ impl TuiApplication {
             );
         }
         if provider.name == "openai-sso" {
-            return self.openai_sso_login();
+            return self.openai_sso_login(args.get(1).is_some_and(|arg| arg == "--force"));
         }
         api_key_notice(provider)
     }
