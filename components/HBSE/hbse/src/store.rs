@@ -315,9 +315,7 @@ impl SQLiteVaultStore {
         let events = {
             let mut stmt = tx.prepare("SELECT event_json FROM audit_events ORDER BY sequence")?;
             let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-            let raw = rows.collect::<Result<Vec<_>, _>>()?;
-            raw.into_iter()
-                .map(|value| serde_json::from_str(&value).map_err(StoreError::from))
+            rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
                 .collect::<Result<Vec<_>, _>>()?
         };
         let event = build(events);
@@ -334,9 +332,7 @@ impl SQLiteVaultStore {
         let conn = self.connect()?;
         let mut stmt = conn.prepare("SELECT event_json FROM audit_events ORDER BY sequence")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let raw = rows.collect::<Result<Vec<_>, _>>()?;
-        raw.into_iter()
-            .map(|value| serde_json::from_str(&value).map_err(StoreError::from))
+        rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
             .collect()
     }
 
@@ -355,9 +351,7 @@ impl SQLiteVaultStore {
         let conn = self.connect()?;
         let mut stmt = conn.prepare("SELECT policy_json FROM policies ORDER BY policy_id")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let raw = rows.collect::<Result<Vec<_>, _>>()?;
-        raw.into_iter()
-            .map(|value| serde_json::from_str(&value).map_err(StoreError::from))
+        rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
             .collect()
     }
 
@@ -412,9 +406,7 @@ impl SQLiteVaultStore {
         let conn = self.connect()?;
         let mut stmt = conn.prepare("SELECT ticket_json FROM tickets ORDER BY ticket_id")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let raw = rows.collect::<Result<Vec<_>, _>>()?;
-        raw.into_iter()
-            .map(|value| serde_json::from_str(&value).map_err(StoreError::from))
+        rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
             .collect()
     }
 
@@ -452,9 +444,7 @@ impl SQLiteVaultStore {
         let conn = self.connect()?;
         let mut stmt = conn.prepare("SELECT job_json FROM rotation_jobs ORDER BY job_id")?;
         let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
-        let raw = rows.collect::<Result<Vec<_>, _>>()?;
-        raw.into_iter()
-            .map(|value| serde_json::from_str(&value).map_err(StoreError::from))
+        rows.map(|row| serde_json::from_str(&row?).map_err(StoreError::from))
             .collect()
     }
 

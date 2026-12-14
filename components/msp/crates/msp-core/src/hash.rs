@@ -58,8 +58,18 @@ impl HashDigest {
     }
 
     pub fn from_file(path: impl AsRef<Path>, algorithm: HashAlgorithm) -> MspResult<Self> {
-        let bytes = std::fs::read(path)?;
-        Ok(Self::from_bytes(algorithm, &bytes))
+        let mut file = std::fs::File::open(path)?;
+        fn stream<D: Digest + std::io::Write>(file: &mut std::fs::File) -> std::io::Result<String> {
+            let mut digest = D::new();
+            std::io::copy(file, &mut digest)?;
+            Ok(hex::encode(digest.finalize()))
+        }
+        let hex = match algorithm {
+            HashAlgorithm::Sha256 => stream::<Sha256>(&mut file)?,
+            HashAlgorithm::Sha384 => stream::<Sha384>(&mut file)?,
+            HashAlgorithm::Sha512 => stream::<Sha512>(&mut file)?,
+        };
+        Ok(Self { algorithm, hex })
     }
 }
 
@@ -92,6 +102,21 @@ mod tests {
         let digest = HashDigest::parse("sha256:abcd").unwrap();
         assert_eq!(digest.algorithm, HashAlgorithm::Sha256);
         assert_eq!(digest.to_string(), "sha256:abcd");
+    }
+
+    #[test]
+    fn file_and_memory_digests_match() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/hash.rs");
+        for algorithm in [
+            HashAlgorithm::Sha256,
+            HashAlgorithm::Sha384,
+            HashAlgorithm::Sha512,
+        ] {
+            assert_eq!(
+                HashDigest::from_file(path, algorithm).unwrap(),
+                HashDigest::from_bytes(algorithm, include_bytes!("hash.rs"))
+            );
+        }
     }
 
     #[test]

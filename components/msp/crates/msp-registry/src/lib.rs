@@ -179,8 +179,10 @@ impl LocalRegistry {
         let body_path =
             self.resolve_artifact_path(&skill.manifest_path, &skill.manifest.artifacts.body.uri)?;
         let body = std::fs::read_to_string(&body_path)?;
-        let actual_hash =
-            HashDigest::from_file(&body_path, skill.manifest.artifacts.body.hash.algorithm)?;
+        let actual_hash = HashDigest::from_bytes(
+            skill.manifest.artifacts.body.hash.algorithm,
+            body.as_bytes(),
+        );
         let body_hash_valid = actual_hash == skill.manifest.artifacts.body.hash;
         if !body_hash_valid {
             return Err(MspError::HashMismatch {

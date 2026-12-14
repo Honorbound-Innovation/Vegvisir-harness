@@ -154,50 +154,10 @@ impl VegvisirCms {
         limit: usize,
     ) -> anyhow::Result<RetrievalBundle> {
         let query = query.into();
-        let mut request = RetrievalRequest::new(query.clone());
-        request.limit = limit.max(1);
-        request.modes = vec![
-            RetrievalMode::Hybrid,
-            RetrievalMode::Semantic,
-            RetrievalMode::Recent,
-        ];
-        if let Some(project_id) = &self.config.project_id {
-            request.project_id = Some(ProjectId::new(project_id.clone()));
-            request
-                .filters
-                .insert("project_id".to_string(), Value::String(project_id.clone()));
-        }
-        request.filters.insert(
-            "user_id".to_string(),
-            Value::String(self.config.user_id.clone()),
-        );
-        let client = LocalCmsMemoryClient::new(&mut self.ledger);
-        let mut bundle = client.retrieve(request)?;
-        bundle.results.retain(|result| {
-            let user_matches = result
-                .memory
-                .metadata
-                .get("user_id")
-                .and_then(Value::as_str)
-                .map(|user_id| user_id == self.config.user_id)
-                .unwrap_or(false);
-            let project_matches = match &self.config.project_id {
-                Some(project_id) => result
-                    .memory
-                    .metadata
-                    .get("project_id")
-                    .and_then(Value::as_str)
-                    .map(|value| value == project_id)
-                    .unwrap_or(false),
-                None => true,
-            };
-            user_matches && project_matches
-        });
-        if self.config.project_id.is_some() && bundle.results.len() < limit.max(1) {
-            let mut global_config = self.config.clone();
-            global_config.project_id = None;
-            let mut global_cms = Self::open(global_config)?;
-            let global_bundle = global_cms.retrieve(query, limit)?;
+        let project = self.config.project_id.clone();
+        let mut bundle = self.retrieve_scope(query.clone(), limit, project.as_deref())?;
+        if project.is_some() && bundle.results.len() < limit.max(1) {
+            let global_bundle = self.retrieve_scope(query, limit, None)?;
             for result in global_bundle.results {
                 if bundle.results.len() >= limit.max(1) {
                     break;
@@ -218,16 +178,63 @@ impl VegvisirCms {
         Ok(bundle)
     }
 
+    // Reuse the open ledger across scope queries. Reopening it also reruns migrations.
+    fn retrieve_scope(
+        &mut self,
+        query: String,
+        limit: usize,
+        project: Option<&str>,
+    ) -> anyhow::Result<RetrievalBundle> {
+        let mut request = RetrievalRequest::new(query);
+        request.limit = limit.max(1);
+        request.modes = vec![
+            RetrievalMode::Hybrid,
+            RetrievalMode::Semantic,
+            RetrievalMode::Recent,
+        ];
+        if let Some(project_id) = project {
+            request.project_id = Some(ProjectId::new(project_id.to_owned()));
+            request.filters.insert(
+                "project_id".to_string(),
+                Value::String(project_id.to_owned()),
+            );
+        }
+        request.filters.insert(
+            "user_id".to_string(),
+            Value::String(self.config.user_id.clone()),
+        );
+        let client = LocalCmsMemoryClient::new(&mut self.ledger);
+        let mut bundle = client.retrieve(request)?;
+        bundle.results.retain(|result| {
+            let user_matches = result
+                .memory
+                .metadata
+                .get("user_id")
+                .and_then(Value::as_str)
+                .map(|user_id| user_id == self.config.user_id)
+                .unwrap_or(false);
+            let project_matches = match project {
+                Some(project_id) => result
+                    .memory
+                    .metadata
+                    .get("project_id")
+                    .and_then(Value::as_str)
+                    .map(|value| value == project_id)
+                    .unwrap_or(false),
+                None => true,
+            };
+            user_matches && project_matches
+        });
+        Ok(bundle)
+    }
+
     pub fn retrieve_global(
         &mut self,
         query: impl Into<String>,
         limit: usize,
     ) -> anyhow::Result<RetrievalBundle> {
         let query = query.into();
-        let mut config = self.config.clone();
-        config.project_id = None;
-        let mut cms = Self::open(config)?;
-        let mut bundle = cms.retrieve(query.clone(), limit)?;
+        let mut bundle = self.retrieve_scope(query.clone(), limit, None)?;
         if !bundle.results.is_empty() {
             return Ok(bundle);
         }
@@ -267,7 +274,7 @@ impl VegvisirCms {
         } else {
             self.config.project_id.as_deref()
         };
-        let entries = self.ledger.list_memories_by_scope(
+        let entries = self.ledger.list_summaries_by_scope(
             MemoryStatusFilter::Active,
             Some("private"),
             Some(&self.config.user_id),
@@ -275,15 +282,12 @@ impl VegvisirCms {
             limit.clamp(1, 50),
         )?;
         let mut out = Vec::new();
-        for entry in entries {
-            let Some(memory) = self.ledger.get_memory(&entry.id)? else {
-                continue;
-            };
+        for (entry, summary) in entries {
             out.push(VegvisirMemorySummary {
                 id: entry.id,
                 memory_type: entry.memory_type,
                 title: entry.title,
-                summary: summarize(&memory.summary, 220),
+                summary: summarize(&summary, 220),
                 user_id: entry.user_id,
                 project_id: entry.project_id,
                 updated_at: entry.updated_at,

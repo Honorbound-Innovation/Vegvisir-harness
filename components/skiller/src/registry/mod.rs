@@ -1,9 +1,9 @@
-use crate::ingest::hex_hash;
 use crate::models::*;
 use crate::source_meta;
 use anyhow::{Context, Result, bail};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use uuid::Uuid;
@@ -1095,9 +1095,8 @@ pub fn verify_manifest(root: &Path) -> Result<ManifestVerificationReport> {
             missing_files.push(rel.to_string());
             continue;
         }
-        let bytes = fs::read(&file_path)?;
         checked_files += 1;
-        if hex_hash(&bytes) != hash {
+        if hash_file(&file_path)? != hash {
             changed_files.push(rel.to_string());
         }
     }
@@ -1144,8 +1143,14 @@ fn is_safe_manifest_relative_path(path: &Path) -> bool {
 
 fn manifest_file_hash(root: &Path) -> Result<String> {
     let path = root.join("MANIFEST.sha256");
-    let bytes = fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-    Ok(hex_hash(&bytes))
+    hash_file(&path)
+}
+
+fn hash_file(path: &Path) -> Result<String> {
+    let mut file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).with_context(|| format!("hash {}", path.display()))?;
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
 fn write_yaml<T: Serialize>(path: &Path, value: &T) -> Result<()> {
@@ -1175,8 +1180,7 @@ fn write_manifest(root: &Path) -> Result<()> {
             continue;
         }
         let rel = path.strip_prefix(root).unwrap();
-        let bytes = fs::read(path)?;
-        lines.push(format!("{}  {}", hex_hash(&bytes), rel.display()));
+        lines.push(format!("{}  {}", hash_file(path)?, rel.display()));
     }
     lines.sort();
     fs::write(root.join("MANIFEST.sha256"), lines.join("\n"))?;

@@ -792,7 +792,7 @@ impl SqliteLedger {
             "#,
             params![id],
         )
-        .map(|mut entries| entries.pop())
+        .map(|mut entries| entries.pop().map(|(entry, _)| entry))
     }
 
     pub fn list_memories_by_scope(
@@ -803,6 +803,22 @@ impl SqliteLedger {
         project_id: Option<&str>,
         limit: usize,
     ) -> anyhow::Result<Vec<MemoryScopeEntry>> {
+        Ok(self
+            .list_summaries_by_scope(status, visibility, user_id, project_id, limit)?
+            .into_iter()
+            .map(|(entry, _)| entry)
+            .collect())
+    }
+
+    /// Return the summary in the scope-filtered query without loading bodies or child records.
+    pub fn list_summaries_by_scope(
+        &self,
+        status: MemoryStatusFilter,
+        visibility: Option<&str>,
+        user_id: Option<&str>,
+        project_id: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(MemoryScopeEntry, String)>> {
         let status_clause = match status {
             MemoryStatusFilter::Active => "WHERE memories.status = 'active'",
             MemoryStatusFilter::Deleted => "WHERE memories.status = 'deleted'",
@@ -1767,7 +1783,7 @@ impl SqliteLedger {
     }
 
     fn claims_for(&self, memory_id: &str) -> anyhow::Result<Vec<Claim>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT id, text, confidence, source FROM claims WHERE memory_id = ?1 ORDER BY id",
         )?;
         let rows = stmt.query_map(params![memory_id], |row| {
@@ -1782,7 +1798,7 @@ impl SqliteLedger {
     }
 
     fn links_for(&self, memory_id: &str) -> anyhow::Result<Vec<MemoryLink>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = self.conn.prepare_cached(
             "SELECT source_id, target_id, relation, confidence FROM memory_links WHERE source_id = ?1 ORDER BY relation, target_id",
         )?;
         let rows = stmt.query_map(params![memory_id], |row| {
@@ -1799,7 +1815,7 @@ impl SqliteLedger {
     fn tags_for(&self, memory_id: &str) -> anyhow::Result<Vec<String>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT tag FROM memory_tags WHERE memory_id = ?1 ORDER BY tag")?;
+            .prepare_cached("SELECT tag FROM memory_tags WHERE memory_id = ?1 ORDER BY tag")?;
         let rows = stmt.query_map(params![memory_id], |row| row.get(0))?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -1808,9 +1824,9 @@ impl SqliteLedger {
         &self,
         memory_id: &str,
     ) -> anyhow::Result<std::collections::BTreeMap<String, String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT key, value FROM memory_metadata WHERE memory_id = ?1 ORDER BY key")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT key, value FROM memory_metadata WHERE memory_id = ?1 ORDER BY key",
+        )?;
         let rows = stmt.query_map(params![memory_id], |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })?;
@@ -1925,7 +1941,7 @@ impl SqliteLedger {
         &self,
         where_clause: &str,
         params: P,
-    ) -> anyhow::Result<Vec<MemoryScopeEntry>>
+    ) -> anyhow::Result<Vec<(MemoryScopeEntry, String)>>
     where
         P: rusqlite::Params,
     {
@@ -1935,7 +1951,7 @@ impl SqliteLedger {
                    COALESCE(visibility.value, 'public') AS visibility,
                    user_scope.value AS user_id,
                    project_scope.value AS project_id,
-                   memories.updated_at
+                   memories.updated_at, COALESCE(memories.summary, '')
             FROM memories
             LEFT JOIN memory_metadata visibility
               ON visibility.memory_id = memories.id AND visibility.key = 'visibility'
@@ -1946,19 +1962,22 @@ impl SqliteLedger {
             {where_clause}
             "#
         );
-        let mut stmt = self.conn.prepare(&sql)?;
+        let mut stmt = self.conn.prepare_cached(&sql)?;
         let rows = stmt.query_map(params, |row| {
             let updated_at: String = row.get(7)?;
-            Ok(MemoryScopeEntry {
-                id: row.get(0)?,
-                memory_type: row.get(1)?,
-                title: row.get(2)?,
-                status: row.get(3)?,
-                visibility: row.get(4)?,
-                user_id: row.get(5)?,
-                project_id: row.get(6)?,
-                updated_at: parse_rfc3339_for_sql(7, &updated_at)?,
-            })
+            Ok((
+                MemoryScopeEntry {
+                    id: row.get(0)?,
+                    memory_type: row.get(1)?,
+                    title: row.get(2)?,
+                    status: row.get(3)?,
+                    visibility: row.get(4)?,
+                    user_id: row.get(5)?,
+                    project_id: row.get(6)?,
+                    updated_at: parse_rfc3339_for_sql(7, &updated_at)?,
+                },
+                row.get(8)?,
+            ))
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
