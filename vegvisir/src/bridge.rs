@@ -3140,10 +3140,13 @@ fn apply_requested_model_or_default(app: &mut TuiApplication, model: &str) -> an
     if requested.is_empty() {
         return Ok(());
     }
-    let valid_for_provider = app.models.get(requested).is_some_and(|model_info| {
-        app.models
-            .is_model_allowed_for_provider(model_info, &app.session.current_provider)
-    });
+    let valid_for_provider = app
+        .models
+        .lookup(&app.session.current_provider, requested)
+        .is_some_and(|model_info| {
+            app.models
+                .is_model_allowed_for_provider(model_info, &app.session.current_provider)
+        });
     if valid_for_provider {
         return apply_command(app, &format!("/model {requested}"));
     }

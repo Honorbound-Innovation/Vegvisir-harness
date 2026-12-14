@@ -2669,6 +2669,102 @@ fn startup_replaces_unknown_persisted_model_with_provider_default() -> anyhow::R
 }
 
 #[test]
+fn sso_refresh_lists_only_current_visible_models_and_preserves_selections() -> anyhow::Result<()> {
+    let tmp = tempdir()?;
+    let home = tmp.path().join("home");
+    write_sso_auth(&home, "local-test", "account")?;
+    let mut app = TuiApplication::with_data_root(tmp.path(), &home)?;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let provider = app.provider_registry.get_mut("openai-sso").unwrap();
+    assert!(!provider.metadata.contains_key("codex_client_version"));
+    let version = vegvisir_rust::openai_sso::DEFAULT_CODEX_CLIENT_VERSION
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert!(
+        version.as_slice() >= [0, 177, 0].as_slice(),
+        "Astra requires catalog client 0.177.0 or newer"
+    );
+    provider.metadata.insert(
+        "codex_base_url".into(),
+        json!(format!("http://{}", listener.local_addr()?)),
+    );
+    let server = thread::spawn(move || -> anyhow::Result<()> {
+        for body in [
+            json!({"models":[
+                {"slug":"hidden","visibility":"hide"},
+                {"slug":"gpt-6.3-astra","name":"display only","visibility":"list","context_window":272000,"default_reasoning_level":"medium"},
+                {"slug":"gpt-6.3-astra"},
+                {"slug":"gpt-5.4","context_window":123456},
+                {"slug":"removed-next-refresh"}
+            ]}),
+            json!({"models":[{"slug":"new-first"},{"slug":"gpt-6.3-astra","context_window":300000}]}),
+            json!({"models":[{"slug":"hidden","visibility":"hide"}]}),
+        ] {
+            let (mut stream, _) = listener.accept()?;
+            stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+            let bytes = read_test_http_request(&mut stream)?;
+            let request = String::from_utf8_lossy(&bytes);
+            let version = vegvisir_rust::openai_sso::codex_client_version(&BTreeMap::new());
+            assert!(request.starts_with(&format!("GET /models?client_version={version} ")));
+            let body = body.to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            )?;
+        }
+        Ok(())
+    });
+    app.session.current_provider = "openai-sso".into();
+    app.session.current_model = "gpt-5.4-mini".into();
+    let direct = app.models.by_provider("openai").len();
+    let output = app.execute_command("/models")?.unwrap();
+    assert!(output.contains("Refreshed 3 model(s)"), "{output}");
+    assert!(output.contains("gpt-6.3-astra") && output.contains("reasoning=medium"));
+    assert!(!output.contains("hidden") && !output.contains("gpt-5.4-mini"));
+    assert_eq!(app.session.current_model, "gpt-6.3-astra");
+    assert_eq!(app.session.context_limit, 272000);
+    assert_eq!(app.models.by_provider("openai").len(), direct);
+    assert_eq!(
+        app.models
+            .lookup("openai", "gpt-5.4")
+            .unwrap()
+            .context_window,
+        Some(400000)
+    );
+    assert_eq!(
+        app.models
+            .lookup("openai-sso", "gpt-5.4")
+            .unwrap()
+            .context_window,
+        Some(123456)
+    );
+    assert!(app.models.lookup("openai-sso", "hidden").is_some());
+    app.input.set_buffer("/model gpt-6.3");
+    assert!(
+        app.build_suggestions()
+            .iter()
+            .any(|s| s.value == "gpt-6.3-astra")
+    );
+    app.execute_command("/model gpt-6.3-astra")?;
+    let output = app.execute_command("/models")?.unwrap();
+    assert!(!output.contains("removed-next-refresh"));
+    assert_eq!(app.session.current_model, "gpt-6.3-astra");
+    assert_eq!(app.session.context_limit, 300000);
+    app.execute_command("/new verify")?;
+    assert_eq!(app.session.current_model, "gpt-6.3-astra");
+    let empty = app.execute_command("/models")?.unwrap();
+    assert!(empty.contains("Keeping the previous model list") && empty.contains("gpt-6.3-astra"));
+    server.join().unwrap()?;
+    let failed = app.execute_command("/models")?.unwrap();
+    assert!(failed.contains("Keeping the previous model list") && failed.contains("gpt-6.3-astra"));
+    assert_eq!(app.models.by_provider("openai").len(), direct);
+    Ok(())
+}
+
+#[test]
 fn openai_sso_model_discovery_uses_saved_tokens() -> anyhow::Result<()> {
     let _guard = env_lock().lock().unwrap();
     let tmp = tempdir()?;

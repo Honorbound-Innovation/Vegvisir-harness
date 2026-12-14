@@ -705,7 +705,7 @@ impl TuiApplication {
                     if profile
                         .current_model
                         .as_deref()
-                        .and_then(|model| self.models.get(model))
+                        .and_then(|model| self.models.lookup(provider, model))
                         .filter(|model| self.models.is_model_allowed_for_provider(model, provider))
                         .is_none()
                     {
@@ -734,13 +734,13 @@ impl TuiApplication {
                 if model == "-" || model == "clear" {
                     profile.current_model = None;
                 } else {
-                    let Some(model_info) = self.models.get(model) else {
-                        return Ok(format!("Unknown model: {model}"));
-                    };
                     let provider = profile
                         .current_provider
                         .as_deref()
                         .unwrap_or(&self.session.current_provider);
+                    let Some(model_info) = self.models.lookup(provider, model) else {
+                        return Ok(format!("Unknown model: {model}"));
+                    };
                     if !self
                         .models
                         .is_model_allowed_for_provider(model_info, provider)
@@ -1108,8 +1108,9 @@ impl TuiApplication {
         {
             self.session.current_provider = provider.clone();
         }
+        self.ensure_sso_catalog();
         if let Some(model) = &profile.current_model
-            && let Some(model_info) = self.models.get(model)
+            && let Some(model_info) = self.models.lookup(&self.session.current_provider, model)
             && self
                 .models
                 .is_model_allowed_for_provider(model_info, &self.session.current_provider)

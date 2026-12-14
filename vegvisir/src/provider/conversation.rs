@@ -234,7 +234,7 @@ impl<P: ProviderAdapter> ConversationRunner<P> {
         session.activity = "generating image".to_string();
         let catalog_model = self
             .models
-            .get(&session.current_model)
+            .lookup(&session.current_provider, &session.current_model)
             .ok_or_else(|| anyhow::anyhow!("Unknown model: {}", session.current_model))?;
         if !self
             .models
@@ -306,7 +306,7 @@ impl<P: ProviderAdapter> ConversationRunner<P> {
         session.activity = "thinking through the request".to_string();
         let catalog_model = self
             .models
-            .get(&session.current_model)
+            .lookup(&session.current_provider, &session.current_model)
             .ok_or_else(|| anyhow::anyhow!("Unknown model: {}", session.current_model))?;
         if !self
             .models
@@ -531,7 +531,7 @@ impl<P: ProviderAdapter> ConversationRunner<P> {
         session.activity = "using CMS-v2 prepared model request".to_string();
         let catalog_model = self
             .models
-            .get(&session.current_model)
+            .lookup(&session.current_provider, &session.current_model)
             .ok_or_else(|| anyhow::anyhow!("Unknown model: {}", session.current_model))?;
         if !self
             .models

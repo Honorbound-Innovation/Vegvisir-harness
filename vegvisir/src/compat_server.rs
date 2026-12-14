@@ -399,6 +399,9 @@ fn new_app(options: &CompatServerOptions) -> anyhow::Result<TuiApplication> {
     )?;
     if let Some(provider) = &options.provider {
         app.session.current_provider = provider.clone();
+        if provider == "openai-sso" {
+            app.ensure_sso_catalog();
+        }
     }
     if let Some(model) = &options.model {
         app.session.current_model = model.clone();
@@ -415,7 +418,7 @@ fn apply_requested_model(app: &mut TuiApplication, value: &str) -> anyhow::Resul
         return Ok(());
     }
     if let Some((provider, model)) = provider_qualified_model(value) {
-        let Some(model_info) = app.models.get(&model) else {
+        let Some(model_info) = app.models.lookup(&provider, &model) else {
             anyhow::bail!("Unknown Vegvisir model requested by compatibility client: {model}");
         };
         if !app
@@ -436,7 +439,7 @@ fn apply_requested_model(app: &mut TuiApplication, value: &str) -> anyhow::Resul
         }
         return Ok(());
     }
-    let Some(model_info) = app.models.get(value) else {
+    let Some(model_info) = app.models.lookup(&app.session.current_provider, value) else {
         anyhow::bail!("Unknown Vegvisir model requested by compatibility client: {value}");
     };
     if app

@@ -291,7 +291,7 @@ fn validate_model_assignment(
     };
 
     let discovery_error = refresh_provider_models_if_needed(models, provider, model_name);
-    match models.get(model_name) {
+    match models.lookup(provider_name, model_name) {
         Some(model_info) if models.is_model_allowed_for_provider(model_info, provider_name) => {}
         Some(model_info) => warnings.push(issue_with_details(
             "warning",
@@ -368,7 +368,7 @@ pub fn refresh_provider_models_if_needed(
     model_name: &str,
 ) -> Option<String> {
     let known_allowed = models
-        .get(model_name)
+        .lookup(&provider.name, model_name)
         .is_some_and(|model| models.is_model_allowed_for_provider(model, &provider.name));
     if known_allowed {
         return None;

@@ -15,7 +15,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
-pub const DEFAULT_CODEX_CLIENT_VERSION: &str = "0.157.1";
+// Model eligibility is version-gated. Keep the tested default in one place.
+pub const DEFAULT_CODEX_CLIENT_VERSION: &str = "0.177.4";
 const ISSUER: &str = "https://auth.openai.com";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const SCOPE: &str = "openid profile email offline_access api.connectors.read api.connectors.invoke";
@@ -440,8 +441,16 @@ pub fn codex_client_version(metadata: &BTreeMap<String, Value>) -> String {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|version| !version.is_empty())
-        .unwrap_or(DEFAULT_CODEX_CLIENT_VERSION)
-        .to_string()
+        .map(str::to_owned)
+        .or_else(|| {
+            let version = std::env::var("VEGVISIR_CODEX_CLIENT_VERSION").ok()?;
+            let version = version.trim();
+            let mut parts = version.split('.');
+            ((0..3).all(|_| parts.next().is_some_and(|p| p.parse::<u32>().is_ok()))
+                && parts.next().is_none())
+            .then(|| version.to_owned())
+        })
+        .unwrap_or_else(|| DEFAULT_CODEX_CLIENT_VERSION.to_owned())
 }
 
 pub fn auth_store_available() -> bool {

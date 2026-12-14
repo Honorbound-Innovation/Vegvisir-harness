@@ -453,9 +453,6 @@ impl TuiApplication {
         }
         self.session.cwd = self.cwd.display().to_string();
         self.turn_repair(false);
-        if self.session.active_agent_id.is_none() {
-            self.apply_provider_selection_for_workspace();
-        }
         self.apply_session_workspace_state()?;
         self.input.history = self.session.input_history.clone();
         self.chat_scroll_offset = 0;

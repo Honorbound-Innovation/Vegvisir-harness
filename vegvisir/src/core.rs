@@ -153,6 +153,17 @@ pub struct ModelInfo {
     pub metadata: BTreeMap<String, Value>,
 }
 
+impl ModelInfo {
+    pub fn is_listed(&self) -> bool {
+        self.enabled
+            && self
+                .metadata
+                .get("visibility")
+                .and_then(Value::as_str)
+                .is_none_or(|visibility| visibility == "list")
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentProfile {
     pub id: String,
@@ -1083,7 +1094,8 @@ impl ProviderRegistry {
 #[derive(Clone, Debug, Default)]
 pub struct ModelRegistry {
     ordered: Vec<ModelInfo>,
-    models: BTreeMap<String, ModelInfo>,
+    // IDs can be shared by direct, SSO and brokered providers.
+    indices: BTreeMap<String, BTreeMap<String, usize>>,
 }
 
 pub const RETIRED_OPENAI_SSO_CODEX_MINI_MODEL: &str = "gpt-5.1-codex-mini";
@@ -1101,16 +1113,13 @@ pub fn repair_model_for_provider(provider: &str, model: &str) -> String {
 
 impl ModelRegistry {
     pub fn register(&mut self, model: ModelInfo) {
-        if !self.models.contains_key(&model.name) {
-            self.ordered.push(model.clone());
-        } else if let Some(existing) = self
-            .ordered
-            .iter_mut()
-            .find(|existing| existing.name == model.name)
-        {
-            *existing = model.clone();
+        let names = self.indices.entry(model.provider.clone()).or_default();
+        if let Some(&index) = names.get(&model.name) {
+            self.ordered[index] = model;
+        } else {
+            names.insert(model.name.clone(), self.ordered.len());
+            self.ordered.push(model);
         }
-        self.models.insert(model.name.clone(), model);
     }
 
     pub fn register_many(&mut self, models: Vec<ModelInfo>) {
@@ -1120,8 +1129,12 @@ impl ModelRegistry {
     }
 
     pub fn replace_provider_models(&mut self, provider: &str, models: Vec<ModelInfo>) {
-        self.models.retain(|_, model| model.provider != provider);
-        self.ordered.retain(|model| model.provider != provider);
+        // Removing rows shifts indices. Rebuild them without copying model metadata.
+        let previous = std::mem::take(&mut self.ordered);
+        self.indices.clear();
+        for model in previous.into_iter().filter(|m| m.provider != provider) {
+            self.register(model);
+        }
         self.register_many(models);
     }
 
@@ -1131,43 +1144,69 @@ impl ModelRegistry {
             models: Vec<ModelInfo>,
         }
         let catalog: Catalog = serde_json::from_str(include_str!("defaults/models.json"))?;
-        let ordered = catalog.models.clone();
-        Ok(Self {
-            ordered,
-            models: catalog
-                .models
-                .into_iter()
-                .map(|m| (m.name.clone(), m))
-                .collect(),
-        })
+        let mut registry = Self::default();
+        registry.register_many(catalog.models);
+        Ok(registry)
     }
 
     pub fn get(&self, name: &str) -> Option<&ModelInfo> {
-        self.models.get(name)
+        self.indices
+            .values()
+            .filter_map(|names| names.get(name))
+            .min()
+            .map(|&i| &self.ordered[i])
+    }
+
+    pub fn has_provider_catalog(&self, provider: &str) -> bool {
+        self.indices.contains_key(provider)
+    }
+
+    /// Prefer an exact provider match. Retain cross-provider matches for
+    /// aliases and mismatch diagnostics, except for an authoritative SSO list.
+    pub fn lookup(&self, provider: &str, name: &str) -> Option<&ModelInfo> {
+        if let Some(names) = self.indices.get(provider) {
+            if let Some(&index) = names.get(name) {
+                return Some(&self.ordered[index]);
+            }
+            if provider == "openai-sso" {
+                return None;
+            }
+        }
+        self.get(name)
     }
 
     pub fn by_provider(&self, provider: &str) -> Vec<&ModelInfo> {
         self.ordered
             .iter()
-            .filter(|model| model.enabled && self.is_model_allowed_for_provider(model, provider))
+            .filter(|model| {
+                model.is_listed() && self.is_model_allowed_for_provider(model, provider)
+            })
             .collect()
     }
 
     pub fn list(&self) -> Vec<&ModelInfo> {
-        self.ordered.iter().filter(|model| model.enabled).collect()
+        self.ordered
+            .iter()
+            .filter(|model| model.is_listed())
+            .collect()
     }
 
     pub fn default_for_provider(&self, provider: &str) -> Option<&ModelInfo> {
-        self.by_provider(provider).into_iter().next()
+        self.ordered
+            .iter()
+            .find(|model| model.is_listed() && self.is_model_allowed_for_provider(model, provider))
     }
 
     pub fn is_model_allowed_for_provider(&self, model: &ModelInfo, provider: &str) -> bool {
         model.provider == provider
-            || (provider == "openai-sso" && model.provider == "openai")
-            || (provider == "azure-openai-hbse" && model.provider == "azure-openai")
-            || provider
-                .strip_suffix("-hbse")
-                .is_some_and(|base_provider| model.provider == base_provider)
+            || (provider == "openai-sso"
+                && model.provider == "openai"
+                && !self.has_provider_catalog(provider))
+            || (provider.strip_suffix("-hbse") == Some(model.provider.as_str())
+                && !self
+                    .indices
+                    .get(provider)
+                    .is_some_and(|names| names.contains_key(&model.name)))
     }
 }
 

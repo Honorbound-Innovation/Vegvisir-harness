@@ -310,10 +310,7 @@ pub(crate) fn contains_secret_like_value(value: &str) -> bool {
 }
 
 pub(crate) fn self_model_invalid(models: &ModelRegistry, provider: &str, model_name: &str) -> bool {
-    let Some(model) = models.get(model_name) else {
-        return true;
-    };
-    !models.is_model_allowed_for_provider(model, provider)
+    model_known_invalid_or_missing(models, provider, model_name)
 }
 
 pub(crate) fn model_known_invalid_or_missing(
@@ -321,7 +318,7 @@ pub(crate) fn model_known_invalid_or_missing(
     provider: &str,
     model_name: &str,
 ) -> bool {
-    let Some(model) = models.get(model_name) else {
+    let Some(model) = models.lookup(provider, model_name) else {
         return true;
     };
     !models.is_model_allowed_for_provider(model, provider)

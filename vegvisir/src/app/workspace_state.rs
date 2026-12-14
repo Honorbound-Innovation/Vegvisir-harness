@@ -93,30 +93,26 @@ impl TuiApplication {
         }
         self.session.current_reasoning_level = selection.reasoning_level.clone();
         self.session.fast_mode = selection.fast_mode;
-        match self.models.get(&selection.model) {
-            Some(model)
-                if self
-                    .models
-                    .is_model_allowed_for_provider(model, &self.session.current_provider) =>
-            {
-                self.session.current_model = selection.model;
-                if let Some(context_window) = model.context_window {
-                    self.session.context_limit = context_window;
-                }
+        self.ensure_sso_catalog();
+        self.apply_model_selection(selection.model);
+    }
+
+    pub(crate) fn apply_model_selection(&mut self, name: String) {
+        let provider = &self.session.current_provider;
+        if let Some(model) = self
+            .models
+            .lookup(provider, &name)
+            .filter(|model| {
+                model.enabled && self.models.is_model_allowed_for_provider(model, provider)
+            })
+            .or_else(|| self.models.default_for_provider(provider))
+        {
+            self.session.current_model.clone_from(&model.name);
+            if let Some(limit) = model.context_window {
+                self.session.context_limit = limit;
             }
-            Some(_) | None => {
-                if let Some(default) = self
-                    .models
-                    .default_for_provider(&self.session.current_provider)
-                {
-                    self.session.current_model = default.name.clone();
-                    if let Some(context_window) = default.context_window {
-                        self.session.context_limit = context_window;
-                    }
-                } else {
-                    self.session.current_model.clear();
-                }
-            }
+        } else {
+            self.session.current_model.clear();
         }
     }
 

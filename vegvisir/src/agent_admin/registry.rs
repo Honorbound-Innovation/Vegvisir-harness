@@ -3109,7 +3109,7 @@ fn tui_set_provider(
                 if let Some(provider_config) = providers.get(&provider) {
                     let _ = refresh_provider_models_if_needed(&mut models, provider_config, model);
                 }
-                if let Some(model_info) = models.get(model)
+                if let Some(model_info) = models.lookup(&provider, model)
                     && !models.is_model_allowed_for_provider(model_info, &provider)
                 {
                     bail!(
@@ -3142,7 +3142,7 @@ fn tui_set_model(
                 Some(provider) => {
                     let discovery_error =
                         refresh_provider_models_if_needed(&mut models, provider, &model);
-                    match models.get(&model) {
+                    match models.lookup(provider_name, &model) {
                         Some(model_info)
                             if models.is_model_allowed_for_provider(model_info, provider_name) =>
                         {

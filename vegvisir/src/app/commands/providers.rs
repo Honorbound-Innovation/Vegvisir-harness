@@ -104,7 +104,7 @@ impl TuiApplication {
         if args.is_empty() {
             let reasoning = self
                 .models
-                .get(&self.session.current_model)
+                .lookup(&self.session.current_provider, &self.session.current_model)
                 .and_then(|model| {
                     effective_reasoning_level_for_model(
                         model,
@@ -128,10 +128,14 @@ impl TuiApplication {
             .collect::<Vec<_>>()
             .join(" ");
         let name = repair_model_for_provider(&self.session.current_provider, &name);
-        if self.models.get(&name).is_none() {
+        if self
+            .models
+            .lookup(&self.session.current_provider, &name)
+            .is_none()
+        {
             let _ = self.refresh_provider_models(&self.session.current_provider.clone());
         }
-        let Some(model) = self.models.get(&name) else {
+        let Some(model) = self.models.lookup(&self.session.current_provider, &name) else {
             let matches = close_model_matches(&self.models, &self.session.current_provider, &name);
             if !matches.is_empty() {
                 return Ok(format!(
@@ -186,7 +190,10 @@ impl TuiApplication {
     pub(crate) fn effort_command(&mut self, args: &[String]) -> anyhow::Result<String> {
         const LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
         if args.is_empty() || matches!(args[0].as_str(), "show" | "status") {
-            let Some(model) = self.models.get(&self.session.current_model) else {
+            let Some(model) = self
+                .models
+                .lookup(&self.session.current_provider, &self.session.current_model)
+            else {
                 return Ok(format!(
                     "Current model {} is not in the model registry. Usage: /effort <minimal|low|medium|high|xhigh|max|default>",
                     self.session.current_model
@@ -219,7 +226,7 @@ impl TuiApplication {
             self.save_workspace_provider_override()?;
             let effective = self
                 .models
-                .get(&self.session.current_model)
+                .lookup(&self.session.current_provider, &self.session.current_model)
                 .and_then(|model| effective_reasoning_level_for_model(model, None))
                 .unwrap_or("unset");
             return Ok(format!(
@@ -252,7 +259,7 @@ impl TuiApplication {
             "name | provider | ctx | streaming | reasoning | fast | enabled".to_string(),
         ];
         for name in names {
-            match self.models.get(&name) {
+            match self.models.lookup(&self.session.current_provider, &name) {
                 Some(model) => {
                     lines.push(format!(
                         "{} | {} | {} | {} | {} | {} | {}",
@@ -312,7 +319,10 @@ impl TuiApplication {
     }
 
     pub(crate) fn fast_command(&mut self, args: &[String]) -> anyhow::Result<String> {
-        let Some(model) = self.models.get(&self.session.current_model) else {
+        let Some(model) = self
+            .models
+            .lookup(&self.session.current_provider, &self.session.current_model)
+        else {
             return Ok(format!(
                 "Current model {} is not in the model registry. Usage: /fast [on|off|status]",
                 self.session.current_model
@@ -428,10 +438,10 @@ impl TuiApplication {
             self.skiller_forge_model_target_defaults.provider.clone()
         };
         let name = repair_model_for_provider(&provider, requested);
-        if self.models.get(&name).is_none() {
+        if self.models.lookup(&provider, &name).is_none() {
             let _ = self.refresh_provider_models(&provider);
         }
-        let Some(model) = self.models.get(&name) else {
+        let Some(model) = self.models.lookup(&provider, &name) else {
             let matches = close_model_matches(&self.models, &provider, &name);
             if !matches.is_empty() {
                 return Ok(format!(
@@ -528,6 +538,13 @@ impl TuiApplication {
                 canonical_hbse_provider_id(&provider.name)
             ));
         }
+        // Discover after an initial login, so a first-time user immediately
+        // gets the same catalog as an existing authenticated profile.
+        let notice = if provider.name == "openai-sso" && self.openai_sso_store().load()?.is_none() {
+            self.openai_sso_login(false)
+        } else {
+            api_key_notice(&provider)
+        };
         self.session.current_provider = provider.name.clone();
         let refresh_note = self.refresh_provider_models(&provider.name);
         if let Some(model) = self.models.default_for_provider(&provider.name) {
@@ -545,24 +562,6 @@ impl TuiApplication {
             self.save_workspace_provider_override()?;
         }
         self.rebuild_tooling_for_cms()?;
-        if provider.name == "openai-sso" {
-            let selected = format!(
-                "Selected provider {}; active model is {} ({}).",
-                provider.name,
-                self.session.current_model,
-                if global {
-                    "global default"
-                } else {
-                    "project override"
-                }
-            );
-            if self.openai_sso_store().load()?.is_some() {
-                return Ok(selected);
-            }
-            let auth_result = self.openai_sso_login(false);
-            return Ok(format!("{selected}\n{auth_result}"));
-        }
-        let notice = api_key_notice(&provider);
         Ok([
             format!(
                 "Selected provider {}; active model is {} ({}).",
@@ -601,39 +600,37 @@ impl TuiApplication {
         lines.join("\n")
     }
 
+    // Resolve persisted SSO-only IDs against the live catalog before applying
+    // static fallback rules when restoring a workspace or agent.
+    pub(crate) fn ensure_sso_catalog(&mut self) {
+        if self.session.current_provider == "openai-sso"
+            && !self.models.has_provider_catalog("openai-sso")
+        {
+            self.refresh_provider_models("openai-sso");
+        }
+    }
+
     pub(crate) fn refresh_provider_models(&mut self, provider_name: &str) -> Option<String> {
-        let provider = self.provider_registry.get(provider_name)?.clone();
+        let provider = self.provider_registry.get(provider_name)?;
         if provider.kind == "demo" {
             return None;
         }
-        match discover_provider_models(&provider) {
-            Ok(discovered) if discovered.is_empty() => {
-                Some(format!("No models returned by {provider_name}."))
-            }
-            Ok(discovered) => {
-                let count = discovered.len();
-                self.models
-                    .replace_provider_models(provider_name, discovered);
-                if provider_name == self.session.current_provider
-                    && self
-                        .models
-                        .get(&self.session.current_model)
-                        .filter(|model| {
-                            self.models
-                                .is_model_allowed_for_provider(model, provider_name)
-                        })
-                        .is_none()
-                    && let Some(default) = self.models.default_for_provider(provider_name)
-                {
-                    self.session.current_model = default.name.clone();
-                    if let Some(context_window) = default.context_window {
-                        self.session.context_limit = context_window;
-                    }
-                }
-                Some(format!("Refreshed {count} model(s) from {provider_name}."))
-            }
-            Err(error) => Some(error.to_string()),
+        let discovered = match discover_provider_models(provider) {
+            Ok(models) => models,
+            Err(error) => return Some(format!("{error}. Keeping the previous model list.")),
+        };
+        let count = discovered.iter().filter(|model| model.is_listed()).count();
+        if count == 0 {
+            return Some(format!(
+                "No visible models returned by {provider_name}. Keeping the previous model list."
+            ));
         }
+        self.models
+            .replace_provider_models(provider_name, discovered);
+        if provider_name == self.session.current_provider {
+            self.apply_model_selection(self.session.current_model.clone());
+        }
+        Some(format!("Refreshed {count} model(s) from {provider_name}."))
     }
 
     pub(crate) fn refresh_all_provider_models(&mut self) -> Vec<String> {
@@ -653,7 +650,7 @@ impl TuiApplication {
             .collect()
     }
 
-    pub(crate) fn auth_command(&self, args: &[String]) -> String {
+    pub(crate) fn auth_command(&mut self, args: &[String]) -> String {
         let Some(provider_name) = args.first() else {
             return "Usage: /auth <provider>. Example: /auth openai, /auth openai-sso [--force], /auth openai-sso-status, or /auth openai-sso-logout".to_string();
         };
@@ -663,6 +660,11 @@ impl TuiApplication {
         if provider_name == "openai-sso-logout" {
             if let Err(error) = self.openai_sso_store().clear() {
                 return format!("Could not remove OpenAI SSO auth: {error}");
+            }
+            self.models
+                .replace_provider_models("openai-sso", Vec::new());
+            if self.session.current_provider == "openai-sso" {
+                self.apply_model_selection(self.session.current_model.clone());
             }
             return "OpenAI SSO auth removed from Vegvisir.".to_string();
         }
@@ -676,7 +678,14 @@ impl TuiApplication {
             );
         }
         if provider.name == "openai-sso" {
-            return self.openai_sso_login(args.get(1).is_some_and(|arg| arg == "--force"));
+            let status = self.openai_sso_login(args.get(1).is_some_and(|arg| arg == "--force"));
+            if self.session.current_provider == "openai-sso"
+                && self.openai_sso_store().load().ok().flatten().is_some()
+                && let Some(note) = self.refresh_provider_models("openai-sso")
+            {
+                return format!("{status}\n{note}");
+            }
+            return status;
         }
         api_key_notice(provider)
     }

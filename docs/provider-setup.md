@@ -20,6 +20,12 @@ All launchers should use the same data root. The app uses `VEGVISIR_HOME` when s
 
 Refresh operations use a separate file lock. Each writer checks the saved session again before contacting the issuer and atomically replaces the file only after receiving usable credentials. A failed refresh leaves the prior session in place.
 
+### Refresh the OpenAI SSO model list
+
+With `openai-sso` selected, run `/models` to fetch the current catalog. Use `/model <id>` to select a model for the workspace. The picker follows OpenAI's visible list and keeps direct API models separate. A failed or empty refresh retains the last usable list in memory. The bundled list provides an offline fallback before the first successful refresh.
+
+OpenAI filters the catalog by client version. Vegvisir sends its tested version without requiring Codex CLI. For compatibility testing, set `VEGVISIR_CODEX_CLIENT_VERSION` to a version such as `0.177.4` before launching Vegvisir. Explicit provider metadata `codex_client_version` takes precedence. Changing that version does not change your sign-in or account access.
+
 ### Optional live catalog check
 
 Run the following from the repository root with your usual profile. It requests the OpenAI model list using the saved Vegvisir session. It can refresh that session, sends no chat prompt and never starts interactive sign-in. The default test suite skips it.

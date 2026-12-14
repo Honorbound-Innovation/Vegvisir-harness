@@ -1122,20 +1122,6 @@ impl TuiApplication {
             &session.current_provider,
             &session.current_model,
         );
-        if model_known_invalid_or_missing(
-            &models,
-            &session.current_provider,
-            &session.current_model,
-        ) {
-            if let Some(default) = models.default_for_provider(&session.current_provider) {
-                session.current_model = default.name.clone();
-                if let Some(context_window) = default.context_window {
-                    session.context_limit = context_window;
-                }
-            } else {
-                session.current_model.clear();
-            }
-        }
         let input_history = session.input_history.clone();
         let mut app = Self {
             session,
@@ -1231,13 +1217,18 @@ impl TuiApplication {
             observed_subagent_transcript_signatures: BTreeMap::new(),
             last_subagent_board_poll: None,
         };
-        if !app.isolated_session {
-            app.autoload_workspace_session()?;
+        if app.isolated_session {
+            app.ensure_sso_catalog();
+            app.apply_model_selection(app.session.current_model.clone());
+        } else if !app.autoload_workspace_session()? {
+            app.apply_provider_selection_for_workspace();
+        }
+        let provider = app.session.current_provider.clone();
+        if provider != "openai-sso" {
+            app.refresh_provider_models(&provider);
         }
         app.seed_observed_subagent_transcript_signatures();
         app.rebuild_tooling_for_cms()?;
-        let provider = app.session.current_provider.clone();
-        let _ = app.refresh_provider_models(&provider);
         Ok(app)
     }
 

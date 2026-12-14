@@ -339,11 +339,45 @@ pub fn discover_openai_sso_models(provider: &ProviderConfig) -> anyhow::Result<V
         &provider.name,
     )?;
     let raw = data
-        .get("data")
-        .or_else(|| data.get("models"))
-        .cloned()
-        .unwrap_or(Value::Null);
-    Ok(models_from_raw(&provider.name, &raw))
+        .get("models")
+        .or_else(|| data.get("data"))
+        .unwrap_or(&Value::Null);
+    Ok(sso_models_from_raw(&provider.name, raw))
+}
+
+fn sso_models_from_raw(provider: &str, raw: &Value) -> Vec<ModelInfo> {
+    let mut models = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for item in raw.as_array().into_iter().flatten() {
+        let Some(id) = ["slug", "id", "name"]
+            .iter()
+            .find_map(|key| item.get(key).and_then(Value::as_str))
+            .or_else(|| item.as_str())
+            .map(|id| id.trim().trim_start_matches("models/"))
+            .filter(|id| !id.is_empty() && seen.insert(*id))
+        else {
+            continue;
+        };
+        let display = item
+            .get("display_name")
+            .or_else(|| item.get("displayName"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let mut model = provider_model(provider, id, display);
+        model.context_window = item.get("context_window").and_then(Value::as_u64);
+        // Keep hidden IDs addressable explicitly, but never suggest or auto-select them.
+        for (field, metadata) in [
+            ("visibility", "visibility"),
+            ("default_reasoning_level", "reasoning_level"),
+            ("supports_reasoning_summaries", "reasoning_summary"),
+        ] {
+            if let Some(value) = item.get(field) {
+                model.metadata.insert(metadata.into(), value.clone());
+            }
+        }
+        models.push(model);
+    }
+    models
 }
 
 fn required_api_key(provider: &ProviderConfig) -> anyhow::Result<String> {
