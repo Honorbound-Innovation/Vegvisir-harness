@@ -1672,6 +1672,10 @@ fn handle_admin_tui_key(
         return Ok(false);
     }
 
+    let key = match state.mode {
+        AdminTuiMode::Browse | AdminTuiMode::ActionMenu => key,
+        _ => crate::ui::input::normalize_backspace(key),
+    };
     match state.mode {
         AdminTuiMode::Search => return handle_admin_tui_search_key(state, key),
         AdminTuiMode::ActionMenu => {

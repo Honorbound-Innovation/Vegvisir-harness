@@ -1,6 +1,19 @@
 pub mod input {
     use crate::core::{MAX_INPUT_BUFFER_BYTES, enforce_input_history_limits};
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use unicode_width::UnicodeWidthChar;
+
+    // Crossterm decodes the terminal BS byte as Ctrl+H. Extended keyboard
+    // protocols can also deliver the control character itself.
+    pub(crate) fn normalize_backspace(mut key: KeyEvent) -> KeyEvent {
+        if matches!(key.code, KeyCode::Char('\x08' | '\x7f'))
+            || (key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::CONTROL)
+        {
+            key.code = KeyCode::Backspace;
+            key.modifiers.remove(KeyModifiers::CONTROL);
+        }
+        key
+    }
 
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     pub struct Suggestion {

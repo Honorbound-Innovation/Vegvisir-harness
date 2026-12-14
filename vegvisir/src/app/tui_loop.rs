@@ -254,6 +254,53 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
+    fn terminal_backspace_encodings_edit_the_same_input() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;
+        for key in [
+            KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL),
+            KeyEvent::new(KeyCode::Char('\x08'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Char('\x7f'), KeyModifiers::NONE),
+        ] {
+            app.input.set_buffer("a🧭b");
+            app.input.move_cursor(-1);
+            app.redraw_requested = false;
+            app.handle_terminal_event(Event::Key(key));
+            assert_eq!(app.input.buffer, "ab", "{key:?}");
+            assert_eq!(app.input.cursor, 1);
+            assert!(app.redraw_requested);
+            app.handle_terminal_event(Event::Key(KeyEvent {
+                kind: KeyEventKind::Repeat,
+                ..key
+            }));
+            assert_eq!(app.input.buffer, "b");
+            app.handle_terminal_event(Event::Key(key));
+            assert_eq!(app.input.buffer, "b");
+        }
+
+        app.input.clear();
+        app.handle_terminal_event(Event::Key(KeyEvent::from(KeyCode::Char('h'))));
+        app.handle_terminal_event(Event::Key(KeyEvent::from(KeyCode::Char('i'))));
+        let backspace = KeyEvent::new(KeyCode::Char('h'), KeyModifiers::CONTROL);
+        app.handle_terminal_event(Event::Key(KeyEvent {
+            kind: KeyEventKind::Release,
+            ..backspace
+        }));
+        assert_eq!(app.input.buffer, "hi");
+        app.handle_terminal_event(Event::Key(KeyEvent::new(
+            KeyCode::Char('f'),
+            KeyModifiers::CONTROL,
+        )));
+        app.handle_terminal_event(Event::Key(KeyEvent::from(KeyCode::Char('x'))));
+        assert_eq!(app.search_query, "x");
+        app.handle_terminal_event(Event::Key(backspace));
+        assert!(app.search_query.is_empty());
+        assert_eq!(app.input.buffer, "hi");
+        Ok(())
+    }
+
+    #[test]
     fn terminal_event_handler_ignores_key_releases() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;

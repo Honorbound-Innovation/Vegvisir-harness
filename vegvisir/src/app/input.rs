@@ -112,6 +112,7 @@ impl TuiApplication {
             self.redraw_requested = true;
             return;
         }
+        let key = crate::ui::input::normalize_backspace(key);
         if self.handle_sudo_password_prompt_key(key) {
             self.redraw_requested = true;
             return;
