@@ -25,6 +25,7 @@ const app = appElement;
 let loadedLayoutStorageKey = '';
 let canvasInteraction: CanvasInteraction | null = null;
 let forceChatScrollToBottom = false;
+let chatResize: ResizeObserver | undefined;
 let approvalRefreshInFlight = false;
 let lastApprovalRefreshAt = 0;
 let renderScheduled = false;
@@ -678,6 +679,7 @@ function handleEvent(event: BridgeEvent): boolean {
       state.pendingAssistant = '';
       clearError();
       state.activePanel = 'chat';
+      scrollChatToBottomOnNextRender();
       state.messages.push({ role: 'system', content: event.payload?.output ?? 'Session loaded.' });
       void refreshCurrentSessionContext();
       break;
@@ -1155,23 +1157,27 @@ function captureChatScrollSnapshot(): ChatScrollSnapshot | null {
   const bottomOffset = surface.scrollHeight - surface.scrollTop - surface.clientHeight;
   return {
     scrollTop: surface.scrollTop,
-    bottomOffset,
     shouldStickToBottom: forceChatScrollToBottom || bottomOffset <= CHAT_SCROLL_STICKY_THRESHOLD_PX,
   };
 }
 
 function restoreChatScroll(snapshot: ChatScrollSnapshot | null): void {
-  requestAnimationFrame(() => {
-    const surface = document.querySelector<HTMLDivElement>('#chat-scroll-surface');
-    if (!surface) return;
-    if (!snapshot || snapshot.shouldStickToBottom) {
-      surface.scrollTop = surface.scrollHeight;
-    } else {
-      surface.scrollTop = Math.max(0, Math.min(snapshot.scrollTop, surface.scrollHeight - surface.clientHeight));
-    }
-    followStreamingCodeBlocks();
-    forceChatScrollToBottom = false;
+  chatResize?.disconnect();
+  const surface = document.querySelector<HTMLDivElement>('#chat-scroll-surface');
+  if (!surface) return;
+  // Restore before paint so streaming updates never briefly show the first message.
+  let following = !snapshot || snapshot.shouldStickToBottom;
+  surface.scrollTop = following ? surface.scrollHeight : (snapshot?.scrollTop ?? 0);
+  // A resize can rewrap the entire conversation or change the editor height.
+  surface.addEventListener('scroll', () => {
+    following = surface.scrollHeight - surface.clientHeight - surface.scrollTop <= CHAT_SCROLL_STICKY_THRESHOLD_PX;
   });
+  chatResize = new ResizeObserver(() => {
+    if (following) surface.scrollTop = surface.scrollHeight;
+  });
+  chatResize.observe(surface);
+  followStreamingCodeBlocks();
+  forceChatScrollToBottom = false;
 }
 
 function followStreamingCodeBlocks(): void {
@@ -1218,15 +1224,21 @@ function render(): void {
   const field = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement ? focused : null;
   const previousSettings = app.querySelector<HTMLFormElement>('#settings-form[data-edited]');
   const railScroll = app.querySelector('nav')?.scrollTop ?? 0;
+  // Detached elements report zero scroll offsets after the DOM is replaced.
   const page = app.querySelector<HTMLElement>('.page');
+  const pageScroll = page?.scrollTop ?? 0;
+  const scrollFocus = focused?.matches('#chat-scroll-surface, .page, [data-explorer-list]') ? focused : null;
+  const listScroll = page?.querySelector('[data-explorer-list]')?.scrollTop ?? 0;
   app.innerHTML = `
     <div class="workspace ${hideRail ? 'compact' : ''}">
       ${hideRail ? '' : navigation(state.activePanel, state.approvals.length)}
       <main>
         ${renderTopBar()}
-        <section class="flex min-h-0 flex-col overflow-hidden">
-          ${state.error ? renderError() : ''}
-          ${renderApprovalToast()}
+        <section class="workspace-body">
+          <div class="workspace-notices vv-scrollbar">
+            ${state.error ? renderError() : ''}
+            ${renderApprovalToast()}
+          </div>
           ${renderPanel()}
         </section>
         ${renderFooterRail()}
@@ -1236,7 +1248,15 @@ function render(): void {
   // Native inputs retain pending edits while events and bridge status arrive.
   if (previousSettings) app.querySelector('#settings-form')?.replaceWith(previousSettings);
   app.querySelector('nav')?.scrollTo(0, railScroll);
-  if (page?.dataset.panelRoot === state.activePanel) app.querySelector('.page')?.scrollTo(0, page.scrollTop);
+  if (page?.dataset.panelRoot === state.activePanel) {
+    app.querySelector('.page')?.scrollTo(0, pageScroll);
+    app.querySelector('[data-explorer-list]')?.scrollTo(0, listScroll);
+  }
+  if (scrollFocus?.id === 'chat-scroll-surface') {
+    app.querySelector<HTMLElement>('#chat-scroll-surface')?.focus({ preventScroll: true });
+  } else if (scrollFocus && page?.dataset.panelRoot === state.activePanel) {
+    app.querySelector<HTMLElement>(scrollFocus === page ? '.page' : '[data-explorer-list]')?.focus({ preventScroll: true });
+  }
   if (field && (field.id || field.name)) {
     const selector = field.id ? '#' + cssEscape(field.id) : '[name="' + cssEscape(field.name) + '"]';
     const next = app.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
@@ -1383,7 +1403,7 @@ function renderApprovalToast(): string {
 function renderPanel(): string {
   if (canvasMode) return renderCanvas();
   if (state.activePanel === 'chat') return renderChat();
-  return `<section class="page vv-scrollbar" data-panel-root="${state.activePanel}">
+  return `<section class="page vv-scrollbar" tabindex="0" aria-label="${escapeHtml(panelDefinition(state.activePanel).label)}" data-panel-root="${state.activePanel}">
     ${renderModuleContent(state.activePanel)}
   </section>`;
 }
@@ -1550,14 +1570,14 @@ function renderChat(): string {
     ? `${transcriptPrefix}${visibleMessages.map(renderMessage).join('')}${state.pendingAssistant ? renderPendingAssistantMessage() : ''}`
     : renderEmptyTranscript();
   return `
-    <div class="grid h-full max-h-full min-h-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden">
-      <div id="chat-scroll-surface" class="vv-scrollbar min-h-0 overflow-y-auto overflow-x-hidden px-5 py-5">
+    <div class="chat-panel">
+      <div id="chat-scroll-surface" tabindex="0" role="region" aria-label="Conversation history" class="vv-scrollbar min-h-0 overflow-y-auto overflow-x-hidden px-5 py-5">
         <div class="mx-auto max-w-4xl space-y-5 pb-4">
           ${transcript}
           ${renderModelWorkingIndicator()}
         </div>
       </div>
-      <div id="chat-composer-surface" class="vv-scrollbar">
+      <div id="chat-composer-surface">
         ${canvasMode ? '' : renderFailedOutboxRecovery()}
         ${renderComposer()}
       </div>
@@ -1603,7 +1623,7 @@ function renderComposer(): string {
 function renderFailedOutboxRecovery(): string {
   if (!state.failedOutbox.length) return '';
   return `
-    <div class="mt-2 rounded-xl border border-vv-amber/45 bg-vv-amber/10 p-2 text-xs text-amber-100">
+    <div class="chat-recovery vv-scrollbar rounded-xl border border-vv-amber/45 bg-vv-amber/10 p-2 text-xs text-amber-100">
       <div class="mb-2 font-black">Recovered unsent Desktop message${state.failedOutbox.length === 1 ? '' : 's'}</div>
       <div class="space-y-2">
         ${state.failedOutbox.map((item) => `
@@ -2052,7 +2072,7 @@ function renderExplorer(): string {
   const selectedDirectory = selectedEntry?.isDir ? selectedEntry.path : explorer.selectedPath;
   const workspacePath = selectedDirectory || explorer.path || currentWorkspace;
   return `
-    <div class="grid h-full min-h-0 grid-rows-[auto_minmax(0,1fr)] gap-3">
+    <div class="grid h-full grid-cols-1 grid-rows-[auto_minmax(10rem,1fr)] gap-3">
       <section class="vv-panel p-3">
         <div class="flex flex-wrap items-start justify-between gap-3">
           <div class="min-w-0 flex-1">
@@ -2078,11 +2098,11 @@ function renderExplorer(): string {
         ${explorer.error ? `<pre class="vv-code mt-3 whitespace-pre-wrap rounded-xl border border-vv-red/45 bg-vv-red/10 p-3 text-red-100">${escapeHtml(explorer.error)}</pre>` : ''}
         ${renderExplorerBreadcrumbs(explorer.path)}
       </section>
-      <section class="vv-panel min-h-0 overflow-hidden p-0">
+      <section class="vv-panel grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden p-0">
         <div class="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 border-b border-vv-line bg-black/20 px-3 py-2 font-mono text-[0.68rem] uppercase tracking-[0.18em] text-vv-muted">
           <span>Name</span><span>Size</span><span>Modified</span><span>Action</span>
         </div>
-        <div class="vv-scrollbar h-full min-h-0 overflow-auto" data-explorer-list>
+        <div class="vv-scrollbar min-h-0 overflow-auto" data-explorer-list tabindex="0" aria-label="Directory entries">
           ${renderExplorerEntries()}
         </div>
       </section>

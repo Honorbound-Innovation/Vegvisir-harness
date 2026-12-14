@@ -154,7 +154,6 @@ export type CanvasInteraction = {
 
 export type ChatScrollSnapshot = {
   scrollTop: number;
-  bottomOffset: number;
   shouldStickToBottom: boolean;
 };
 
