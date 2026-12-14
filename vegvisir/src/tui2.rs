@@ -3,6 +3,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use ratatui::{
     Frame,
     layout::{Alignment, Constraint, Direction, Layout, Position, Rect},
+    style::Stylize,
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Padding, Paragraph, Wrap},
@@ -21,15 +22,15 @@ use crate::{
     ui::input::InputState,
 };
 
-const BG: Color = Color::Rgb(8, 9, 10);
-const FG: Color = Color::Rgb(220, 220, 220);
-const DIM: Color = Color::Rgb(105, 105, 112);
-const GREEN: Color = Color::Rgb(88, 220, 120);
-const CYAN: Color = Color::Rgb(80, 190, 220);
-const AMBER: Color = Color::Rgb(220, 170, 65);
-const RED: Color = Color::Rgb(230, 86, 86);
-const BORDER: Color = Color::Rgb(62, 66, 76);
-const PANEL: Color = Color::Rgb(16, 17, 20);
+const BG: Color = Color::Rgb(16, 21, 23);
+const FG: Color = Color::Rgb(228, 236, 236);
+const DIM: Color = Color::Rgb(148, 166, 169);
+const GREEN: Color = Color::Rgb(146, 228, 203);
+const CYAN: Color = Color::Rgb(147, 202, 239);
+const AMBER: Color = Color::Rgb(248, 186, 123);
+const RED: Color = Color::Rgb(251, 123, 116);
+const BORDER: Color = Color::Rgb(65, 81, 85);
+const PANEL: Color = Color::Rgb(25, 33, 35);
 const ACTIVITY_LABEL_WIDTH: usize = 18;
 // Keep a small amount of transcript above the viewport for smooth wheel
 // scrolling. Older messages remain in SessionState and are rendered lazily as
@@ -158,24 +159,46 @@ fn pending_approvals(app: &TuiApplication) -> Vec<ApprovalRequest> {
 }
 
 fn draw_header(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
-    let title = Span::styled(
-        " Vegvisir ",
-        Style::default().fg(FG).bg(BG).add_modifier(Modifier::BOLD),
-    );
-    let auto = if app.autonomous_mode_enabled {
-        " auto=on"
+    let width = area.width as usize;
+    let session = &app.session;
+    let warning = if app.dangerously_bypass_approvals_and_sandbox {
+        " BYPASS "
     } else {
         ""
     };
-    let meta = format!(
-        " provider={} model={}{} workspace={} ",
-        app.session.current_provider, app.session.current_model, auto, app.session.cwd
+    let auto = if app.autonomous_mode_enabled {
+        " AUTO "
+    } else {
+        ""
+    };
+    let model = format!(" {} / {} ", session.current_provider, session.current_model);
+    let available = width.saturating_sub(10 + auto.len() + warning.len());
+    let model = truncate(&model, available);
+    let remaining = available.saturating_sub(model.width());
+    let workspace = if session.cwd.width() <= remaining {
+        &session.cwd
+    } else {
+        session
+            .cwd
+            .rsplit('/')
+            .find(|name| !name.is_empty())
+            .unwrap_or("/")
+    };
+    let line = Line::from(vec![
+        Span::styled(warning, Style::default().fg(BG).bg(RED).bold()),
+        Span::styled(auto, Style::default().fg(BG).bg(AMBER).bold()),
+        Span::styled(" Vegvisir ", Style::default().fg(BG).bg(GREEN).bold()),
+        Span::styled(model, Style::default().fg(FG)),
+        Span::styled(truncate(workspace, remaining), Style::default().fg(DIM)),
+    ]);
+    f.render_widget(
+        Paragraph::new(line).style(Style::default().bg(BG)).block(
+            Block::default()
+                .borders(Borders::BOTTOM)
+                .border_style(BORDER),
+        ),
+        area,
     );
-    let line = Line::from(vec![title, Span::styled(meta, Style::default().fg(DIM))]);
-    let paragraph = Paragraph::new(vec![line, Line::from("")])
-        .style(Style::default().fg(FG).bg(BG))
-        .block(Block::default().borders(Borders::BOTTOM).border_style(DIM));
-    f.render_widget(paragraph, area);
 }
 
 fn draw_chat(f: &mut Frame<'_>, app: &mut TuiApplication, area: Rect) {
@@ -491,6 +514,7 @@ fn cached_chat_lines(
 
     let requested_lines = requested_lines.max(1);
     let mut newest_first_chunks = Vec::new();
+    let user_label = user_message_label(app);
     let mut retained_line_count = 0usize;
     let mut oldest_cached_index = app.session.messages.len();
     let mut newest_transcript_role = None::<&str>;
@@ -507,7 +531,6 @@ fn cached_chat_lines(
             newest_transcript_content_empty = message.content.is_empty();
         }
 
-        let user_label = user_message_label(app);
         let key = chat_message_render_cache_key(message, &user_label);
         let needs_render = app.chat_render_cache.message_lines[index]
             .as_ref()
@@ -527,7 +550,12 @@ fn cached_chat_lines(
             retained_line_count = retained_line_count
                 .saturating_add(separator_rows)
                 .saturating_add(entry.lines.len());
-            newest_first_chunks.push(entry.lines.clone());
+            // Only copy rows that can reach this viewport. A single tool reply
+            // can fill thousands of wrapped lines while scrolling or streaming.
+            let before = retained_line_count.saturating_sub(entry.lines.len());
+            let keep = requested_lines.saturating_sub(before).max(1);
+            let start = entry.lines.len().saturating_sub(keep);
+            newest_first_chunks.push(entry.lines[start..].to_vec());
             oldest_cached_index = index;
         }
         if retained_line_count >= requested_lines {
@@ -3518,22 +3546,39 @@ fn draw_status(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
     } else {
         "Mouse capture OFF: terminal selection active | Ctrl+L hide/show log | F12 restore mouse | Ctrl+C quit"
     };
-    let text = format!(
-        " {} | session {} | ctx {}/{} | tools {} | skills {}{} | {} ",
-        app.session.status,
-        app.session.session_id,
-        app.session.tokens_used,
-        app.session.context_limit,
-        app.session.enabled_tools.len(),
-        app.session.enabled_skills.len(),
-        approval,
-        controls
+    let width = area.width as usize;
+    let session = &app.session;
+    let status = format!(" {}{} ", session.status, approval);
+    let context = format!(" ctx {}/{} ", session.tokens_used, session.context_limit);
+    let details = format!(
+        " tools {} · skills {} · session {} ",
+        session.enabled_tools.len(),
+        session.enabled_skills.len(),
+        session.session_id
     );
-    let paragraph = Paragraph::new(Line::from(Span::styled(
-        truncate(&text, area.width as usize),
-        Style::default().fg(CYAN).bg(BG),
-    )));
-    f.render_widget(paragraph, area);
+    // Prioritize the active keyboard controls over metadata on narrow terminals.
+    let mut remaining = width.saturating_sub(status.width());
+    let mut spans = vec![Span::styled(
+        status,
+        Style::default()
+            .fg(if pending > 0 { AMBER } else { GREEN })
+            .bold(),
+    )];
+    if remaining >= context.width() + controls.width().min(40) {
+        remaining -= context.width();
+        spans.push(Span::styled(context, Style::default().fg(CYAN)));
+    }
+    spans.push(Span::styled(
+        truncate(controls, remaining),
+        Style::default().fg(FG),
+    ));
+    if remaining >= controls.width() + details.width() {
+        spans.push(Span::styled(details, Style::default().fg(DIM)));
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(PANEL)),
+        area,
+    );
 }
 
 fn draw_approval_modal(
@@ -3808,6 +3853,9 @@ fn sanitize_display_text(text: &str) -> String {
 }
 
 fn truncate(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
     let safe_text = sanitize_display_text(text);
     if safe_text.width() <= width {
         return safe_text;
@@ -3816,7 +3864,7 @@ fn truncate(text: &str, width: usize) -> String {
     let mut used = 0;
     for ch in safe_text.chars() {
         let ch_width = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0);
-        if used + ch_width >= width.saturating_sub(1) {
+        if used + ch_width > width.saturating_sub(1) {
             break;
         }
         out.push(ch);
