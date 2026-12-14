@@ -566,7 +566,7 @@ impl ProviderAdapter for OpenAICompatibleProviderAdapter {
                 tools,
                 execute_tool,
                 &mut post,
-                max_tool_rounds(),
+                turn_tool_rounds(model),
             );
         }
         let api_key = optional_provider_env(&self.config)?;
@@ -596,7 +596,7 @@ impl ProviderAdapter for OpenAICompatibleProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
             on_delta,
         )
     }
@@ -987,7 +987,7 @@ impl ProviderAdapter for HBSEOpenAICompatibleProviderAdapter {
                 tools,
                 execute_tool,
                 &mut post,
-                max_tool_rounds(),
+                turn_tool_rounds(model),
             );
         }
         let mut post = |payload: Value| -> anyhow::Result<String> {
@@ -1021,7 +1021,7 @@ impl ProviderAdapter for HBSEOpenAICompatibleProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
             on_delta,
         )
     }
@@ -1400,7 +1400,7 @@ impl ProviderAdapter for HBSEAzureOpenAIProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
             on_delta,
         )
     }
@@ -1582,7 +1582,7 @@ impl ProviderAdapter for AnthropicProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
         )
     }
 }
@@ -1865,7 +1865,7 @@ impl ProviderAdapter for HBSEAnthropicProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
         )
     }
 }
@@ -1999,7 +1999,7 @@ impl ProviderAdapter for GoogleProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
         )
     }
 }
@@ -2074,7 +2074,7 @@ impl ProviderAdapter for HBSEGoogleProviderAdapter {
             tools,
             execute_tool,
             &mut post,
-            max_tool_rounds(),
+            turn_tool_rounds(model),
         )
     }
 }
@@ -2324,7 +2324,7 @@ impl ProviderAdapter for OpenAISsoProfileAdapter {
         payload["stream"] = Value::Bool(true);
         payload["tool_choice"] = Value::String("auto".to_string());
         payload["tools"] = Value::Array(tools.iter().map(responses_tool_schema).collect());
-        let max_tool_rounds = max_tool_rounds();
+        let max_tool_rounds = turn_tool_rounds(model);
         let mut observations = Vec::<(String, String)>::new();
         for _ in 0..max_tool_rounds {
             enforce_provider_payload_budget(model, &payload)?;
@@ -6168,8 +6168,26 @@ fn inject_steering_into_observation(
     )
 }
 
+// Provider adapters already receive a per-turn copy of the catalog model.
+/// Keep execution limits out of saved sessions and shared catalog entries.
+const SESSION_ROUNDS: &str = "_vegvisir_session_tool_rounds";
+
+fn turn_tool_rounds(model: &ModelInfo) -> usize {
+    model
+        .metadata
+        .get(SESSION_ROUNDS)
+        .and_then(Value::as_u64)
+        .and_then(|n| usize::try_from(n).ok())
+        .filter(|n| *n > 0)
+        .unwrap_or_else(max_tool_rounds)
+}
+
 fn model_with_session_reasoning(model: &ModelInfo, session: &SessionState) -> ModelInfo {
     let mut model = model.clone();
+    model.metadata.remove(SESSION_ROUNDS);
+    if let Some(limit) = session.tool_round_limit {
+        model.metadata.insert(SESSION_ROUNDS.into(), json!(limit));
+    }
     if let Some(level) = session
         .current_reasoning_level
         .as_deref()
@@ -7342,6 +7360,34 @@ mod tests {
             let truncated = truncate_conversation_message(&message, budget);
             assert!(truncated.content.chars().count() <= budget);
         }
+    }
+
+    #[test]
+    fn session_limits_are_isolated_and_ephemeral() {
+        let model = ModelInfo {
+            name: "fixture".into(),
+            provider: "demo".into(),
+            display_name: None,
+            context_window: None,
+            supports_streaming: true,
+            enabled: true,
+            metadata: BTreeMap::new(),
+        };
+        let mut first = SessionState::new(".", vec![], vec![]);
+        let mut second = first.clone();
+        first.tool_round_limit = std::num::NonZeroUsize::new(2);
+        second.tool_round_limit = std::num::NonZeroUsize::new(5);
+        assert_eq!(
+            turn_tool_rounds(&model_with_session_reasoning(&model, &first)),
+            2
+        );
+        assert_eq!(
+            turn_tool_rounds(&model_with_session_reasoning(&model, &second)),
+            5
+        );
+        assert!(model.metadata.is_empty());
+        let resumed: SessionState = serde_json::from_value(json!(first)).unwrap();
+        assert!(resumed.tool_round_limit.is_none());
     }
 
     #[test]

@@ -306,20 +306,22 @@ impl TuiApplication {
                 "Max tool-call rounds per turn: {}
 Default: unlimited (set VEGVISIR_MAX_TOOL_ROUNDS or /tool-limit to override)
 Usage: /tool-limit <rounds>|unlimited",
-                configured_max_tool_rounds_label(),
+                self.session
+                    .tool_round_limit
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(configured_max_tool_rounds_label),
             ),
             Some("default") | Some("reset") | Some("clear") | Some("unlimited") | Some("none") => {
-                let effective = set_runtime_max_tool_rounds(None)
-                    .map(|rounds| rounds.to_string())
-                    .unwrap_or_else(|| "unlimited".to_string());
+                self.session.tool_round_limit = None;
+                let effective = configured_max_tool_rounds_label();
                 format!("Max tool-call rounds reset to {effective}.")
             }
             Some(raw) => match raw.parse::<usize>() {
                 Ok(0) => "Tool-call round limit must be at least 1.".to_string(),
                 Ok(limit) => {
-                    let effective = set_runtime_max_tool_rounds(Some(limit)).unwrap_or(limit);
+                    self.session.tool_round_limit = std::num::NonZeroUsize::new(limit);
                     format!(
-                        "Max tool-call rounds per turn set to {effective} for this running session."
+                        "Max tool-call rounds per turn set to {limit} for this running session."
                     )
                 }
                 Err(_) => "Usage: /tool-limit <rounds>|unlimited".to_string(),

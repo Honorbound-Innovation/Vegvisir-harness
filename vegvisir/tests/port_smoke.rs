@@ -369,7 +369,7 @@ fn context_compacts_old_messages() {
         context.add(Message::new(Role::User, format!("message {index}")));
     }
     assert!(context.messages.len() <= 4);
-    assert!(context.summary.contains("message 0"));
+    assert!(context.visible_messages()[0].content.contains("message 0"));
     assert_eq!(
         context.visible_messages()[0].name.as_deref(),
         Some("context_summary")
@@ -677,12 +677,15 @@ fn cli_prompt_and_legacy_run_headless_modes_work() -> anyhow::Result<()> {
             "demo",
             "--model",
             "demo-local",
+            "--max-steps",
+            "7",
             "--json",
         ])
         .env("VEGVISIR_HOME", tmp.path().join("home-run"))
         .output()?;
     assert!(provider_run.status.success());
     let provider_json: Value = serde_json::from_slice(&provider_run.stdout)?;
+    assert_eq!(provider_json["max_tool_rounds"], 7);
     assert_eq!(provider_json["status"], "completed");
     assert_eq!(provider_json["provider"], "demo");
     assert_eq!(provider_json["model"], "demo-local");

@@ -484,6 +484,9 @@ pub struct SessionState {
     pub current_reasoning_level: Option<String>,
     #[serde(default)]
     pub fast_mode: bool,
+    /// Live override only. Resuming a saved conversation must respect the new launch policy.
+    #[serde(skip)]
+    pub tool_round_limit: Option<std::num::NonZeroUsize>,
     pub system_prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_agent_id: Option<String>,
@@ -630,6 +633,7 @@ impl SessionState {
             current_model: "demo-local".to_string(),
             current_reasoning_level: None,
             fast_mode: false,
+            tool_round_limit: None,
             system_prompt: String::new(),
             active_agent_id: None,
             active_agent_name: None,

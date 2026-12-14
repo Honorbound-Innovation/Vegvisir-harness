@@ -80,8 +80,11 @@ pub fn run_builtin_evals(scope: &str) -> anyhow::Result<Vec<EvalResult>> {
     if matches!(scope, "" | "all" | "providers") {
         results.push(eval_provider_compare_commands()?);
     }
-    if matches!(scope, "" | "all" | "autonomy" | "cancellation") {
+    if matches!(scope, "" | "all" | "autonomy") {
         results.push(eval_autonomy_level_command()?);
+    }
+    if matches!(scope, "" | "all" | "cancellation") {
+        results.push(eval_cancellation()?);
     }
     if results.is_empty() {
         anyhow::bail!("unknown eval scope: {scope}");
@@ -425,5 +428,31 @@ fn eval_autonomy_level_command() -> anyhow::Result<EvalResult> {
         category: "autonomy".to_string(),
         passed: set.contains("Autonomy level set to 4") && status.contains("Autonomy level: 4"),
         details: "autonomy levels are user-visible and configurable".to_string(),
+    })
+}
+
+fn eval_cancellation() -> anyhow::Result<EvalResult> {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    let root = eval_root("cancellation")?;
+    let mut app = TuiApplication::with_data_root(&root, root.join("home"))?;
+    // Deterministic demo turn. Exercise the same cancellation path as a live UI.
+    app.execute_command("/provider demo")?;
+    app.execute_command("/model demo-local")?;
+    app.start_background_send("cancel this turn".into(), vec![]);
+    let started = app.pending_send.is_some();
+    app.handle_key_event(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    Ok(EvalResult {
+        id: "cancel_active_turn".into(),
+        category: "cancellation".into(),
+        passed: started
+            && app.running
+            && app.pending_send.is_none()
+            && app.session.status == "ready"
+            && app
+                .session
+                .messages
+                .last()
+                .is_some_and(|m| m.content.contains("Cancelled in-flight")),
+        details: "Ctrl+C cancels the pending demo response and leaves the session ready".into(),
     })
 }

@@ -1112,11 +1112,26 @@ fn capture_workspace_diff(workspace: &Path) -> String {
     let captures = [
         (
             "staged changes",
-            vec!["diff", "--cached", "--no-ext-diff", "--no-color", "--"],
+            vec![
+                "diff",
+                "--cached",
+                "--no-ext-diff",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--",
+            ],
         ),
         (
             "unstaged changes",
-            vec!["diff", "--no-ext-diff", "--no-color", "--"],
+            vec![
+                "diff",
+                "--no-ext-diff",
+                "--no-color",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--",
+            ],
         ),
     ];
     let mut output = String::from("# Vegvisir workspace diff\n");

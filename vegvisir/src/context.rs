@@ -130,7 +130,11 @@ impl ContextManager {
         }
         let keep = (self.max_messages.max(1) / 2).max(1);
         let stale: Vec<_> = self.messages.drain(..self.messages.len() - keep).collect();
-        let sequence = self.compacted_summaries.len() + 1;
+        // Retention evicts old entries, so length stops increasing in long sessions.
+        let sequence = self
+            .compacted_summaries
+            .last()
+            .map_or(1, |last| last.sequence.saturating_add(1));
         let summary = ContextCompactionSummary::from_messages(sequence, &stale);
         self.pending_compactions.push(summary.clone());
         self.compacted_summaries.push(summary);
@@ -141,7 +145,9 @@ impl ContextManager {
         // `summary` is retained for checkpoints written by older versions. Do
         // not also keep a full rendered copy once structured summaries exist.
         if self.compacted_summaries.is_empty() {
-            self.summary = bounded_text(&self.summary, MAX_CONTEXT_SUMMARY_BYTES);
+            if self.summary.len() > MAX_CONTEXT_SUMMARY_BYTES {
+                self.summary = bounded_text(&self.summary, MAX_CONTEXT_SUMMARY_BYTES);
+            }
         } else {
             self.summary.clear();
         }
@@ -545,7 +551,9 @@ fn bound_message(mut message: Message) -> Message {
 }
 
 fn bound_message_in_place(message: &mut Message) {
-    message.content = bounded_text(&message.content, MAX_CONTEXT_MESSAGE_BYTES);
+    if message.content.len() > MAX_CONTEXT_MESSAGE_BYTES {
+        message.content = bounded_text(&message.content, MAX_CONTEXT_MESSAGE_BYTES);
+    }
 }
 
 fn bounded_text(value: &str, max_bytes: usize) -> String {
@@ -703,7 +711,23 @@ mod tests {
                 .iter()
                 .all(|message| message.content.len() <= MAX_CONTEXT_MESSAGE_BYTES)
         );
-        assert!(context.compacted_summaries.len() <= MAX_COMPACTED_SUMMARIES);
+        assert_eq!(context.compacted_summaries.len(), MAX_COMPACTED_SUMMARIES);
+        assert!(
+            context
+                .compacted_summaries
+                .windows(2)
+                .all(|pair| pair[1].sequence == pair[0].sequence + 1)
+        );
+        let last = context.compacted_summaries.last().unwrap().sequence;
+        context.mark_compaction_persisted(last, "latest");
+        assert_eq!(
+            context
+                .compacted_summaries
+                .iter()
+                .filter(|s| s.cms_memory_id.is_some())
+                .count(),
+            1
+        );
         assert!(context.visible_messages().iter().all(|message| {
             message.content.len() <= MAX_CONTEXT_MESSAGE_BYTES.max(MAX_CONTEXT_SUMMARY_BYTES)
         }));

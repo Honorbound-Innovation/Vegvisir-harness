@@ -46,7 +46,7 @@ use crate::{
     profile::{UserProfile, UserProfileStore},
     provider::{
         ConversationRunner, ProviderRouter, ProviderRunEvent, configured_max_tool_rounds_label,
-        direct_provider_auth_allowed, set_runtime_max_tool_rounds,
+        direct_provider_auth_allowed,
     },
     run_artifacts::{RunArtifactManager, RunFailure, RunManifest, RunStatus},
     speech::{ActiveSpeechRecording, DEFAULT_PTT_KEY, DEFAULT_PTT_SECONDS, PushToTalkKey},
@@ -163,10 +163,10 @@ pub struct TuiApplication {
 }
 
 #[derive(Clone, Debug)]
-pub struct HeadlessObservedRun {
+pub struct HeadlessObservedRun<Envelope = CachedPromptEnvelope> {
     pub response: String,
     pub events: Vec<ProviderRunEvent>,
-    pub prompt_envelope: CachedPromptEnvelope,
+    pub prompt_envelope: Envelope,
     pub memory_write_results: Vec<CommitResult>,
     pub memory_write_error: Option<String>,
 }
@@ -1293,59 +1293,25 @@ impl TuiApplication {
             MAX_HEADLESS_OBSERVED_EVENTS,
         )));
         let captured_events = Arc::clone(&events);
-        let mut runner = ConversationRunner {
-            provider: ProviderRouter::from_registry(&self.provider_registry)
-                .get(&self.session.current_provider)
-                .cloned()
-                .ok_or_else(|| {
-                    anyhow::anyhow!("Unknown provider: {}", self.session.current_provider)
-                })?,
-            models: self.models.clone(),
-            tools: Some(self.tool_registry.clone()),
-            tool_executor: Some(self.tool_executor.clone()),
-            event_sink: Some(Arc::new(move |event| {
-                if let Ok(mut events) = captured_events.lock() {
-                    if events.len() >= MAX_HEADLESS_OBSERVED_EVENTS {
-                        events.pop_front();
-                    }
-                    events.push_back(bound_headless_provider_event(event));
+        let event_sink = Arc::new(move |event| {
+            if let Ok(mut events) = captured_events.lock() {
+                if events.len() >= MAX_HEADLESS_OBSERVED_EVENTS {
+                    events.pop_front();
                 }
-            })),
-            cancel_token: None,
-            steering_rx: None,
-        };
-        let (model_content, skill_trace) = self.prepare_lsl_for_content(content)?;
-        let prompt_envelope = self.cms.prepare_cached_prompt(
-            &model_content,
-            self.session.current_provider.clone(),
-            self.session.current_model.clone(),
-        )?;
-        let response = runner.send_with_envelope_streaming(
-            &mut self.session,
-            &model_content,
-            prompt_envelope.clone(),
+                events.push_back(bound_headless_provider_event(event));
+            }
+        });
+        let mut run = self.execute_headless_turn(
+            content,
             &mut |_| {},
+            Some(event_sink),
+            CachedPromptEnvelope::clone,
         )?;
-        if let Some(trace) = skill_trace {
-            let _ = append_skill_trace(&self.skill_trace_path(), trace);
-        }
-        let (memory_write_results, memory_write_error) =
-            match self.cms.complete_turn(content, &response) {
-                Ok(results) => (results, None),
-                Err(error) => (Vec::new(), Some(error.to_string())),
-            };
-        self.autosave_session();
-        let events = events
+        run.events = events
             .lock()
-            .map(|events| events.iter().cloned().collect())
+            .map(|mut events| events.drain(..).collect())
             .unwrap_or_default();
-        Ok(HeadlessObservedRun {
-            response,
-            events,
-            prompt_envelope,
-            memory_write_results,
-            memory_write_error,
-        })
+        Ok(run)
     }
 
     pub fn send_headless_streaming(
@@ -1353,15 +1319,18 @@ impl TuiApplication {
         content: &str,
         on_delta: &mut dyn FnMut(&str),
     ) -> anyhow::Result<String> {
-        self.send_headless_streaming_with_event_sink(content, on_delta, None)
+        Ok(self
+            .execute_headless_turn(content, on_delta, None, |_| ())?
+            .response)
     }
 
-    fn send_headless_streaming_with_event_sink(
+    fn execute_headless_turn<C>(
         &mut self,
         content: &str,
         on_delta: &mut dyn FnMut(&str),
         event_sink: Option<Arc<dyn Fn(ProviderRunEvent) + Send + Sync>>,
-    ) -> anyhow::Result<String> {
+        capture: impl FnOnce(&CachedPromptEnvelope) -> C,
+    ) -> anyhow::Result<HeadlessObservedRun<C>> {
         let mut runner = ConversationRunner {
             provider: ProviderRouter::from_registry(&self.provider_registry)
                 .get(&self.session.current_provider)
@@ -1377,23 +1346,34 @@ impl TuiApplication {
             steering_rx: None,
         };
         let (model_content, skill_trace) = self.prepare_lsl_for_content(content)?;
-        let envelope = self.cms.prepare_cached_prompt(
+        let prompt_envelope = self.cms.prepare_cached_prompt(
             &model_content,
             self.session.current_provider.clone(),
             self.session.current_model.clone(),
         )?;
+        let captured = capture(&prompt_envelope);
         let response = runner.send_with_envelope_streaming(
             &mut self.session,
             &model_content,
-            envelope,
+            prompt_envelope,
             on_delta,
         )?;
         if let Some(trace) = skill_trace {
             let _ = append_skill_trace(&self.skill_trace_path(), trace);
         }
-        let _ = self.cms.complete_turn(content, &response);
+        let (memory_write_results, memory_write_error) =
+            match self.cms.complete_turn(content, &response) {
+                Ok(results) => (results, None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
         self.autosave_session();
-        Ok(response)
+        Ok(HeadlessObservedRun {
+            response,
+            events: Vec::new(),
+            prompt_envelope: captured,
+            memory_write_results,
+            memory_write_error,
+        })
     }
 
     pub fn current_prompt_envelope(
@@ -3992,9 +3972,11 @@ mod tests {
         source_app.sessions.save(&source_app.session)?;
         drop(source_app);
 
+        let previous_root = std::env::var_os("VEGVISIR_HOME");
         let previous_xdg = std::env::var_os("XDG_DATA_HOME");
         let previous_hidden_paths = std::env::var_os("VEGVISIR_COMMAND_HIDDEN_PATHS");
         unsafe {
+            std::env::remove_var("VEGVISIR_HOME");
             std::env::set_var("XDG_DATA_HOME", tmp.path().join("xdg-data"));
             std::env::remove_var("VEGVISIR_COMMAND_HIDDEN_PATHS");
         }
@@ -4013,6 +3995,9 @@ mod tests {
             Ok(())
         })();
         unsafe {
+            if let Some(root) = previous_root {
+                std::env::set_var("VEGVISIR_HOME", root);
+            }
             match previous_xdg {
                 Some(value) => std::env::set_var("XDG_DATA_HOME", value),
                 None => std::env::remove_var("XDG_DATA_HOME"),

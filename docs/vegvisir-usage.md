@@ -34,7 +34,7 @@ Commands:
 Options:
   -p, --prompt <PROMPT>
       --workspace <WORKSPACE>
-      --max-steps <MAX_STEPS>                     [default: 4]
+      --max-steps <MAX_STEPS>                     Provider tool rounds or scripted steps (scripted default 4)
       --provider <PROVIDER>
       --model <MODEL>
       --agent <AGENT>
@@ -118,7 +118,7 @@ Arguments:
 
 Options:
       --workspace <WORKSPACE>                     [default: /mnt/storage/Projects/Vegvisir-harness]
-      --max-steps <MAX_STEPS>                     [default: 4]
+      --max-steps <MAX_STEPS>                     Provider tool rounds or scripted steps (scripted default 4)
       --provider <PROVIDER>
       --model <MODEL>
       --agent <AGENT>

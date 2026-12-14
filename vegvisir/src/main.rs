@@ -22,8 +22,9 @@ struct Cli {
     prompt: Option<String>,
     #[arg(long, default_value_os_t = current_workspace())]
     workspace: PathBuf,
-    #[arg(long, default_value_t = 4)]
-    max_steps: usize,
+    /// Maximum tool rounds (provider default unless set, 4 steps in scripted mode).
+    #[arg(long)]
+    max_steps: Option<std::num::NonZeroUsize>,
     #[arg(long, global = true)]
     provider: Option<String>,
     #[arg(long, global = true)]
@@ -54,8 +55,9 @@ enum Command {
         goal: String,
         #[arg(long)]
         workspace: Option<PathBuf>,
-        #[arg(long, default_value_t = 4)]
-        max_steps: usize,
+        /// Maximum tool rounds (provider default unless set, 4 steps in scripted mode).
+        #[arg(long)]
+        max_steps: Option<std::num::NonZeroUsize>,
     },
     Remember {
         title: String,
@@ -192,7 +194,7 @@ fn main() -> anyhow::Result<()> {
             }) => run_headless(
                 goal,
                 workspace.unwrap_or_else(|| root_workspace.clone()),
-                max_steps,
+                max_steps.or(cli.max_steps),
                 cli.provider,
                 cli.model,
                 cli.agent,
@@ -821,7 +823,7 @@ fn verification_evidence_from_eval_results(
 fn run_headless(
     prompt: String,
     workspace: PathBuf,
-    max_steps: usize,
+    max_steps: Option<std::num::NonZeroUsize>,
     provider: Option<String>,
     model: Option<String>,
     agent: Option<String>,
@@ -834,6 +836,7 @@ fn run_headless(
 ) -> anyhow::Result<()> {
     if !scripted {
         return run_headless_provider(
+            max_steps,
             prompt,
             workspace,
             provider,
@@ -853,6 +856,7 @@ fn run_headless(
         AgentHarness::default(model, &workspace)?
     };
     let mut task = AgentTask::new(prompt.clone(), workspace.clone());
+    let max_steps = max_steps.map_or(4, std::num::NonZeroUsize::get);
     task.max_steps = max_steps;
     let result = harness.run(task)?;
     let artifact_dir = if artifacts || artifact_dir.is_some() {
@@ -937,6 +941,7 @@ fn run_headless(
 
 #[allow(clippy::too_many_arguments)]
 fn run_headless_provider(
+    max_steps: Option<std::num::NonZeroUsize>,
     prompt: String,
     workspace: PathBuf,
     provider: Option<String>,
@@ -997,6 +1002,7 @@ fn run_headless_provider(
         return Err(error);
     }
 
+    app.session.tool_round_limit = max_steps;
     let artifact_bundle = if artifacts || artifact_dir.is_some() {
         Some(RunArtifactManager::start_in(
             &workspace,
@@ -1024,6 +1030,7 @@ fn run_headless_provider(
             serde_json::to_string_pretty(&serde_json::json!({
                 "status": "completed",
                 "answer": observed.response,
+                "max_tool_rounds": app.session.tool_round_limit.map(|n| n.get()).or_else(vegvisir_rust::provider::configured_max_tool_rounds),
                 "workspace": app.cwd.display().to_string(),
                 "session_id": app.session.session_id,
                 "provider": app.session.current_provider,
