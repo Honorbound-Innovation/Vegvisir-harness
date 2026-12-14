@@ -44,7 +44,7 @@ impl TuiApplication {
                 Ok(format!("ACP command: {}\n\n{document}", path.display()))
             }
             Some("run") | Some("execute") => self.acp_run(args.get(1..).unwrap_or_default()),
-            Some(command) if command.starts_with("@acp.") => self.acp_run(&args.to_vec()),
+            Some(command) if command.starts_with("@acp.") => self.acp_run(args),
             Some(unknown) => Ok(format!(
                 "Unknown ACP subcommand `{unknown}`. Use `/acp help` for supported operations."
             )),

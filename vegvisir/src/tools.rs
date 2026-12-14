@@ -3654,7 +3654,7 @@ pub fn build_builtin_registry_with_cms_mode_subagent_config(
                 Ok(records) => records,
                 Err(error) => return Observation::err(error.to_string(), "SubagentBoardError"),
             };
-            records.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+            records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
             if let Some(status_filter) = status_filter {
                 records.retain(|record| subagent_status_label(&record.status) == status_filter);
             }
@@ -4329,20 +4329,22 @@ fn snapshot_workspace_files(
     if !workspace.exists() {
         return Ok(snapshot);
     }
-    for entry in WalkDir::new(workspace).into_iter().filter_map(Result::ok) {
+    // Prune excluded directories before descending into their contents.
+    for entry in WalkDir::new(workspace)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0
+                || !matches!(
+                    entry.file_name().to_str(),
+                    Some(".git" | "target" | ".vegvisir")
+                )
+        })
+        .filter_map(Result::ok)
+    {
         if !entry.file_type().is_file() {
             continue;
         }
         let path = entry.path();
-        if path.components().any(|component| {
-            matches!(
-                component,
-                std::path::Component::Normal(name)
-                    if name == ".git" || name == "target" || name == ".vegvisir"
-            )
-        }) {
-            continue;
-        }
         let relative = path.strip_prefix(workspace).unwrap_or(path).to_path_buf();
         let metadata = entry.metadata()?;
         let bytes = metadata.len();

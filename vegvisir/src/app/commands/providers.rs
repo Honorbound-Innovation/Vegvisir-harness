@@ -389,10 +389,10 @@ impl TuiApplication {
             ));
         }
         self.skiller_forge_model_target_defaults.provider = provider.name.clone();
-        if self.skiller_forge_model_target_defaults.model == "current" {
-            if let Some(model) = self.models.default_for_provider(&provider.name) {
-                self.skiller_forge_model_target_defaults.model = model.name.clone();
-            }
+        if self.skiller_forge_model_target_defaults.model == "current"
+            && let Some(model) = self.models.default_for_provider(&provider.name)
+        {
+            self.skiller_forge_model_target_defaults.model = model.name.clone();
         }
         self.save_skiller_forge_model_target_defaults()?;
         self.rebuild_tooling_for_cms()?;

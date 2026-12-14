@@ -758,7 +758,7 @@ fn detect_api_ops(text: &str) -> Vec<String> {
     Regex::new(r"(?i)\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_./{}-]+)")
         .unwrap()
         .captures_iter(text)
-        .map(|c| format!("{} {}", &c[1].to_uppercase(), &c[2]))
+        .map(|c| format!("{} {}", c[1].to_uppercase(), &c[2]))
         .take(20)
         .collect()
 }

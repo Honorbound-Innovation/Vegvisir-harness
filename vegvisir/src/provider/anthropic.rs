@@ -64,10 +64,10 @@ impl ProviderAdapter for AnthropicProviderAdapter {
                 .set("anthropic-version", "2023-06-01")
                 .set("Content-Type", "application/json")
                 .set("Accept", "application/json");
-            Ok(read_bounded_json_response(
+            read_bounded_json_response(
                 send_provider_json(request, payload, &self.config.name)?,
                 &self.config.name,
-            )?)
+            )
         };
         anthropic_tool_loop(
             messages,

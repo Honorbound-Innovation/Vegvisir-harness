@@ -722,7 +722,7 @@ impl SessionStore {
                 sessions.push(session);
             }
         }
-        sessions.sort_by(|left, right| right.created_at.cmp(&left.created_at));
+        sessions.sort_by_key(|record| std::cmp::Reverse(record.created_at));
         Ok(sessions)
     }
 }

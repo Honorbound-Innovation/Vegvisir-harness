@@ -46,6 +46,10 @@ impl InMemoryRetriever {
         self.docs.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.docs.is_empty()
+    }
+
     pub fn retained_bytes(&self) -> usize {
         self.retained_bytes
     }
@@ -53,7 +57,10 @@ impl InMemoryRetriever {
     pub fn add(&mut self, document: RetrievalDocument) {
         let mut document = document;
         let id = document.id.clone();
-        document.text = bounded_text(&document.text, self.max_document_bytes.min(self.max_bytes));
+        let max = self.max_document_bytes.min(self.max_bytes);
+        if document.text.len() > max {
+            document.text = bounded_text(&document.text, max);
+        }
 
         self.remove(&id);
         while self.docs.len() >= self.max_documents
@@ -74,19 +81,31 @@ impl InMemoryRetriever {
 
     pub fn search(&self, query: &str, limit: usize) -> Vec<RetrievalDocument> {
         let query_terms = tokenize(query);
-        let mut ranked: Vec<_> = self
-            .docs
-            .iter()
-            .filter_map(|doc| {
-                let score = query_terms.intersection(&tokenize(&doc.1.text)).count();
-                (score > 0).then(|| (score, doc.0.clone()))
-            })
-            .collect();
-        ranked.sort_by(|a, b| b.0.cmp(&a.0));
+        if limit == 0 || query_terms.is_empty() {
+            return Vec::new();
+        }
+        let mut matched = HashSet::new();
+        let mut ranked = Vec::new();
+        for doc in self.docs.values() {
+            // Deduplicate only hits, bounding the scratch set by the query.
+            matched.clear();
+            for word in terms(&doc.text) {
+                if let Some(term) = query_terms.get(&word) {
+                    matched.insert(term);
+                    if matched.len() == query_terms.len() {
+                        break;
+                    }
+                }
+            }
+            if !matched.is_empty() {
+                ranked.push((std::cmp::Reverse(matched.len()), doc));
+            }
+        }
+        ranked.sort_unstable_by_key(|(score, doc)| (*score, &doc.id));
         ranked
             .into_iter()
             .take(limit)
-            .filter_map(|(_, id)| self.docs.get(&id).cloned())
+            .map(|(_, doc)| doc.clone())
             .collect()
     }
 
@@ -148,13 +167,16 @@ fn safe_char_boundary_at_or_after(value: &str, index: usize) -> usize {
 }
 
 pub fn tokenize(text: &str) -> HashSet<String> {
+    terms(text).collect()
+}
+
+fn terms(text: &str) -> impl Iterator<Item = String> + '_ {
     text.split_whitespace()
         .map(|part| {
             part.trim_matches(|ch: char| ".,:;!?()[]{}\"'".contains(ch))
                 .to_lowercase()
         })
         .filter(|part| !part.is_empty())
-        .collect()
 }
 
 #[cfg(test)]
@@ -167,6 +189,21 @@ mod tests {
             text: text.to_string(),
             metadata: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn rank_distinct_terms_and_break_ties_by_id() {
+        let mut r = InMemoryRetriever::new();
+        for (id, text) in [("b", "ONE one one"), ("a", "Two"), ("c", "one (two)")] {
+            r.add(document(id, text));
+        }
+        let ids: Vec<_> = r
+            .search("one TWO", 3)
+            .into_iter()
+            .map(|doc| doc.id)
+            .collect();
+        assert_eq!(ids, ["c", "a", "b"]);
+        assert!(r.search("one", 0).is_empty());
     }
 
     #[test]

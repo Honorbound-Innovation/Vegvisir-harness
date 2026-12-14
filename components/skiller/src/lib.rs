@@ -302,7 +302,8 @@ enum Commands {
     /// Assess registry publication readiness.
     Readiness { bundle: PathBuf },
     /// Summarize suspicious CLI operations, weak titles, and fallback-only Forge state.
-    SuspiciousCommands { bundle: PathBuf },
+    #[command(name = "suspicious-commands")]
+    Suspicious { bundle: PathBuf },
     /// Generate improvement proposals from telemetry.
     ImproveFromTelemetry {
         bundle: PathBuf,
@@ -935,7 +936,7 @@ where
                 serde_yaml::to_string(&registry::readiness_report(&bundle))?
             );
         }
-        Commands::SuspiciousCommands { bundle } => {
+        Commands::Suspicious { bundle } => {
             let bundle = registry::read_bundle(&bundle)?;
             println!(
                 "{}",

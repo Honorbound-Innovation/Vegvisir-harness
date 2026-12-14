@@ -829,7 +829,7 @@ pub mod layout {
             [
                 self.theme.paint("dashboard", "heading"),
                 self.theme.paint(
-                    &format!("Vegvisir Console {}", env!("CARGO_PKG_VERSION")),
+                    format!("Vegvisir Console {}", env!("CARGO_PKG_VERSION")),
                     "title",
                 ),
                 format!(

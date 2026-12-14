@@ -62,10 +62,10 @@ impl ProviderAdapter for GoogleProviderAdapter {
             let request = ureq::post(&url)
                 .set("Content-Type", "application/json")
                 .set("Accept", "application/json");
-            Ok(read_bounded_json_response(
+            read_bounded_json_response(
                 send_provider_json(request, payload, &self.config.name)?,
                 &self.config.name,
-            )?)
+            )
         };
         google_tool_loop(
             messages,

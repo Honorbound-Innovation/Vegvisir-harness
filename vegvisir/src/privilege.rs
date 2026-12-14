@@ -195,14 +195,9 @@ impl Drop for SudoShell {
     }
 }
 
+#[derive(Default)]
 pub struct SudoSupervisor {
     shell: Option<SudoShell>,
-}
-
-impl Default for SudoSupervisor {
-    fn default() -> Self {
-        Self { shell: None }
-    }
 }
 
 impl SudoSupervisor {
@@ -210,7 +205,7 @@ impl SudoSupervisor {
         self.shell.as_mut().is_some_and(SudoShell::alive)
     }
 
-    pub fn authenticate_with_password(&mut self, password: &mut Vec<char>) -> anyhow::Result<()> {
+    pub fn authenticate_with_password(&mut self, password: &mut [char]) -> anyhow::Result<()> {
         self.shutdown();
         if password.is_empty() {
             anyhow::bail!("sudo password was empty");
@@ -409,7 +404,7 @@ pub fn sudo_invalidate(supervisor: &Arc<Mutex<SudoSupervisor>>) -> anyhow::Resul
 
 pub fn sudo_refresh_with_tui_password(
     supervisor: &Arc<Mutex<SudoSupervisor>>,
-    password: &mut Vec<char>,
+    password: &mut [char],
 ) -> anyhow::Result<()> {
     let mut supervisor = supervisor
         .lock()

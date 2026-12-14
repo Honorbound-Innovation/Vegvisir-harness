@@ -637,57 +637,57 @@ pub struct RunArtifactCompletenessEvidence {
 
 impl RunArtifactCompletenessEvidence {
     fn evaluate(manager: &RunArtifactManager, status: &RunStatus) -> Self {
-        let mut requirements = Vec::new();
-        requirements.push(status_artifact(
-            manager,
-            "manifest",
-            "manifest.json",
-            "run lifecycle metadata",
-            evidence_file_status::<RunManifest>,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "runtime_events",
-            "runtime-events.jsonl",
-            "ordered runtime lifecycle evidence",
-            text_file_status,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "verification",
-            "verification.json",
-            "verification command/test evidence or explicit no-verification record",
-            evidence_file_status::<RunVerificationEvidence>,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "file_changes",
-            "file-changes.json",
-            "workspace file-change status at finalization",
-            evidence_file_status::<WorkspaceFileChangeEvidence>,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "diff",
-            "diff.patch",
-            "workspace diff at finalization",
-            text_file_status,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "approvals",
-            "approvals.json",
-            "approval evidence or explicit unavailable/no-approval record",
-            evidence_file_status::<RunApprovalEvidence>,
-        ));
-        requirements.push(status_artifact(
-            manager,
-            "subagents",
-            "subagents.json",
-            "subagent board evidence or explicit no-subagent record",
-            evidence_file_status::<RunSubagentEvidence>,
-        ));
-
+        let mut requirements = vec![
+            status_artifact(
+                manager,
+                "manifest",
+                "manifest.json",
+                "run lifecycle metadata",
+                evidence_file_status::<RunManifest>,
+            ),
+            status_artifact(
+                manager,
+                "runtime_events",
+                "runtime-events.jsonl",
+                "ordered runtime lifecycle evidence",
+                text_file_status,
+            ),
+            status_artifact(
+                manager,
+                "verification",
+                "verification.json",
+                "verification command/test evidence or explicit no-verification record",
+                evidence_file_status::<RunVerificationEvidence>,
+            ),
+            status_artifact(
+                manager,
+                "file_changes",
+                "file-changes.json",
+                "workspace file-change status at finalization",
+                evidence_file_status::<WorkspaceFileChangeEvidence>,
+            ),
+            status_artifact(
+                manager,
+                "diff",
+                "diff.patch",
+                "workspace diff at finalization",
+                text_file_status,
+            ),
+            status_artifact(
+                manager,
+                "approvals",
+                "approvals.json",
+                "approval evidence or explicit unavailable/no-approval record",
+                evidence_file_status::<RunApprovalEvidence>,
+            ),
+            status_artifact(
+                manager,
+                "subagents",
+                "subagents.json",
+                "subagent board evidence or explicit no-subagent record",
+                evidence_file_status::<RunSubagentEvidence>,
+            ),
+        ];
         match status {
             RunStatus::Completed => {
                 requirements.push(status_artifact(

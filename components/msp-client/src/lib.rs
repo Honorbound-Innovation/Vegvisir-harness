@@ -111,19 +111,14 @@ pub struct SearchResponse {
     pub results: Vec<RegistrySearchResult>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LoadMode {
     Card,
+    #[default]
     Body,
     Extended,
     Raw,
-}
-
-impl Default for LoadMode {
-    fn default() -> Self {
-        Self::Body
-    }
 }
 
 impl FromStr for LoadMode {

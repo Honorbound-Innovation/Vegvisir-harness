@@ -1004,19 +1004,17 @@ impl LslRegistry {
                         });
                     }
                 }
-                "fallback" => {
-                    if term_overlap(query_terms, std::slice::from_ref(&link.to)) > 0 {
-                        self.collect_dependency_plan(
-                            &link.to,
-                            Some(relation.to_string()),
-                            depth + 1,
-                            max_depth,
-                            query_terms,
-                            seen,
-                            ordered,
-                            format!("fallback context via {}", link.id),
-                        );
-                    }
+                "fallback" if term_overlap(query_terms, std::slice::from_ref(&link.to)) > 0 => {
+                    self.collect_dependency_plan(
+                        &link.to,
+                        Some(relation.to_string()),
+                        depth + 1,
+                        max_depth,
+                        query_terms,
+                        seen,
+                        ordered,
+                        format!("fallback context via {}", link.id),
+                    );
                 }
                 _ => {}
             }

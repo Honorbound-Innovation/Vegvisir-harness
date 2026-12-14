@@ -1825,10 +1825,8 @@ fn handle_admin_tui_key(
             }
         }
         KeyCode::PageUp => state.selected = state.selected.saturating_sub(5),
-        KeyCode::PageDown => {
-            if !profiles.is_empty() {
-                state.selected = (state.selected + 5).min(profiles.len() - 1);
-            }
+        KeyCode::PageDown if !profiles.is_empty() => {
+            state.selected = (state.selected + 5).min(profiles.len() - 1);
         }
         _ => {}
     }
@@ -3531,10 +3529,10 @@ fn draw_admin_tui(
     };
     frame.render_widget(detail, body[1]);
 
-    if state.show_validation_overlay {
-        if let Some(report) = state.validation_report.as_ref() {
-            render_validation_report_overlay(frame, area, report, state.validation_overlay_scroll);
-        }
+    if state.show_validation_overlay
+        && let Some(report) = state.validation_report.as_ref()
+    {
+        render_validation_report_overlay(frame, area, report, state.validation_overlay_scroll);
     }
 
     if state.show_help {
@@ -3986,14 +3984,14 @@ fn validation_report_text(report: &ValidationReport) -> String {
     );
 
     if report.errors.is_empty() && report.warnings.is_empty() && report.recommendations.is_empty() {
-        let _ = writeln!(&mut out, "");
+        let _ = writeln!(&mut out);
         let _ = writeln!(&mut out, "No validation issues found.");
         let _ = writeln!(&mut out, "Press Esc or Enter to close this overlay.");
         return out;
     }
 
     if !report.errors.is_empty() {
-        let _ = writeln!(&mut out, "");
+        let _ = writeln!(&mut out);
         let _ = writeln!(&mut out, "Errors:");
         for issue in &report.errors {
             write_validation_issue_text(&mut out, issue);
@@ -4001,7 +3999,7 @@ fn validation_report_text(report: &ValidationReport) -> String {
     }
 
     if !report.warnings.is_empty() {
-        let _ = writeln!(&mut out, "");
+        let _ = writeln!(&mut out);
         let _ = writeln!(&mut out, "Warnings:");
         for issue in &report.warnings {
             write_validation_issue_text(&mut out, issue);
@@ -4009,14 +4007,14 @@ fn validation_report_text(report: &ValidationReport) -> String {
     }
 
     if !report.recommendations.is_empty() {
-        let _ = writeln!(&mut out, "");
+        let _ = writeln!(&mut out);
         let _ = writeln!(&mut out, "Recommendations:");
         for issue in &report.recommendations {
             write_validation_issue_text(&mut out, issue);
         }
     }
 
-    let _ = writeln!(&mut out, "");
+    let _ = writeln!(&mut out);
     let _ = writeln!(&mut out, "Esc / Enter / F1 closes this overlay.");
     let _ = writeln!(&mut out, "Use Up/Down/PageUp/PageDown to scroll.");
     out

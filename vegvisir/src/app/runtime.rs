@@ -2189,14 +2189,13 @@ fn spawn_cms_complete_turn_writeback(
         assistant_response,
         artifact_manager,
     };
-    if let Err(error) = cms_writeback_sender().try_send(job) {
-        if let mpsc::TrySendError::Full(job) = error {
-            if let Some(manager) = job.artifact_manager {
-                let _ = manager.write_memory_written_unavailable(
+    if let Err(error) = cms_writeback_sender().try_send(job)
+        && let mpsc::TrySendError::Full(job) = error
+        && let Some(manager) = job.artifact_manager
+    {
+        let _ = manager.write_memory_written_unavailable(
                     "CMS writeback queue is full; durable writeback was skipped to keep process memory bounded",
                 );
-            }
-        }
     }
 }
 

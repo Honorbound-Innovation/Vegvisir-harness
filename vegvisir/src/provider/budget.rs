@@ -204,14 +204,15 @@ pub(super) fn trim_chat_messages_to_provider_budget(
             break;
         }
     }
-    if kept.is_empty() && !conversational.is_empty() {
-        if let Some(message) = conversational.last() {
-            kept.push(truncate_chat_message_for_provider_budget(
-                message,
-                model,
-                target_tokens,
-            ));
-        }
+    if kept.is_empty()
+        && !conversational.is_empty()
+        && let Some(message) = conversational.last()
+    {
+        kept.push(truncate_chat_message_for_provider_budget(
+            message,
+            model,
+            target_tokens,
+        ));
     }
     let repaired = repaired_provider_messages(&system_messages, &kept, conversational.len());
     let repaired_decision = provider_message_budget_decision(&repaired, model)?;

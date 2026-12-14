@@ -1000,10 +1000,8 @@ fn work_log_lines(app: &TuiApplication, width: usize) -> Vec<Line<'static>> {
                 lines.push(work_log_line(label, &message.content, color, width));
             }
             "user" => lines.push(work_log_line("user", &message.content, CYAN, width)),
-            "assistant" => {
-                if message.content.trim().is_empty() {
-                    lines.push(work_log_line("agent", "stream opened", GREEN, width));
-                }
+            "assistant" if message.content.trim().is_empty() => {
+                lines.push(work_log_line("agent", "stream opened", GREEN, width));
             }
             _ => {}
         }

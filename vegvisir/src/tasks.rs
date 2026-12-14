@@ -362,7 +362,7 @@ impl TaskManager {
     }
 
     pub fn drain_events(&mut self) -> Vec<TaskLifecycleEvent> {
-        self.events.drain(..).collect()
+        std::mem::take(&mut self.events)
     }
 
     pub fn start_foreground(&mut self, id: &str) -> Result<(), TaskTransitionError> {

@@ -14,7 +14,7 @@ impl TuiApplication {
             Some("start") | Some("run") => self.start_goal(args.get(1..).unwrap_or_default()),
             Some("stop") | Some("cancel") => self.stop_goal(),
             Some("resume") => match args.get(1) {
-                Some(path) => self.start_goal(&[path.clone()]),
+                Some(path) => self.start_goal(std::slice::from_ref(path)),
                 None => "Usage: /goal resume <spec.md>".to_string(),
             },
             Some(_path) => self.start_goal(args),

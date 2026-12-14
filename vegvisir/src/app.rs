@@ -417,6 +417,12 @@ pub struct SudoPasswordPrompt {
     pub attempts: usize,
 }
 
+impl Default for SudoPasswordPrompt {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SudoPasswordPrompt {
     pub fn new() -> Self {
         Self {
@@ -438,14 +444,16 @@ impl SudoPasswordPrompt {
     }
 
     pub fn clear_secret(&mut self) {
-        for ch in &mut self.buffer {
-            *ch = '\0';
-        }
+        self.buffer.fill('\0');
         self.buffer.clear();
     }
 
     pub fn masked_value(&self) -> String {
         "•".repeat(self.buffer.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.buffer.is_empty()
     }
 
     pub fn len(&self) -> usize {
