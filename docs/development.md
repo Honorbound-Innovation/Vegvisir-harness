@@ -39,6 +39,17 @@ scripts/check.sh
 
 Use `CHROMIUM_PATH=/usr/bin/chromium scripts/check.sh` to select a system browser for the desktop test. The script redirects the test home, XDG directories, temporary files and Vegvisir data to a fresh directory. It retains Cargo, Rustup and Playwright caches. Use this script for a full run so the tests do not pick up your usual SSO, sessions or memory. It covers the Rust workspace, standalone MSP, offline benchmarks, built-in evals, USRL, Solarium, the compiled desktop frontend, and native Tauri unit tests. Install Bubblewrap on a host that supports user namespaces to include the sandbox integration tests.
 
+### Terminal input checks
+
+With tmux and Python 3 installed, run the editors in a private terminal with a temporary profile and the demo provider.
+
+```bash
+cargo build --locked -p vegvisir-rust --bins
+scripts/check-tui.sh
+```
+
+Pass a binary directory such as `scripts/check-tui.sh "$HOME/.local/bin"` to check an installed build. The script sends real terminal key sequences, resizes the window, edits a long paste, restores a draft after opening the command palette and checks the saved agent prompt.
+
 ## Build
 
 Build all Rust workspace crates:

@@ -4851,6 +4851,19 @@ fn tui_command_palette_and_help_shortcuts_work() -> anyhow::Result<()> {
         crossterm::event::KeyCode::Esc,
         crossterm::event::KeyModifiers::NONE,
     ));
+    // Reopening the palette must preserve the model selection follow-up.
+    assert_eq!(app.input.buffer, "/model ");
+    assert_eq!(app.input.cursor, 7);
+    assert!(!app.command_palette_open);
+
+    app.input.clear();
+    app.handle_key_event(crossterm::event::KeyEvent::new(
+        crossterm::event::KeyCode::Char('p'),
+        crossterm::event::KeyModifiers::CONTROL,
+    ));
+    app.handle_key_event(crossterm::event::KeyEvent::from(
+        crossterm::event::KeyCode::Esc,
+    ));
     assert!(app.input.buffer.is_empty());
     assert!(!app.command_palette_open);
 
