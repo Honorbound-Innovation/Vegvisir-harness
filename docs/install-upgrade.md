@@ -10,12 +10,16 @@ This guide covers the complete source-based installation path for the full Vegvi
 - Rust/Cargo checks and optional Rust bootstrap through rustup when Cargo is missing.
 - Rust release builds for `vegvisir-rust`, `cms-v2`, `hbse`, `hbse-broker`, and `skiller`.
 - Node/npm dependency installation for USRL, Solarium, and the desktop web assets.
+- An embedded native desktop executable for Linux source installs. Run `vegvisir desktop` or `vegvisir-desktop` to start it without an npm development server. Use `vegvisir-desktop --dev` to start the development server. Existing Tauri development flags still go to the development launcher.
+
 - npm vulnerability repair through `npm audit fix` by default, with optional `check`, `off`, or `force` modes.
 - Playwright browser installation for Solarium by default.
 - Python venv creation for Ghidra headless MCP and Python component wrappers.
 - Ghidra wrapper discovery using `GHIDRA_HOME`, `GHIDRA_HEADLESS`, or PATH.
 - HBSE vault initialization, provider auto-detection, broker service installation, doctor/readiness checks, and model-provider credential onboarding.
 - Optional hardened Vegvisir runtime user and workspace root creation.
+
+The source installer honors `CARGO_TARGET_DIR` for building and locating release binaries. The default is the repository’s `target` directory. With `--no-build`, the installer looks for `desktop/release/vegvisir-desktop` under that directory and falls back to the development launcher if absent. Use `--desktop-dev` to explicitly keep the development launcher only, or `--no-desktop` to skip both.
 
 ## Complete install on a fresh Linux machine
 

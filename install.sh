@@ -28,7 +28,8 @@ Component selection:
   --no-biw                           Do not install Binary Intelligence Workbench.
   --no-ghidra                        Do not install wrappers for an existing Ghidra installation.
   --no-ghidra-headless-mcp           Do not install the Ghidra headless MCP bridge wrapper.
-  --no-desktop                       Do not install the desktop component source/web assets.
+  --no-desktop                       Skip the desktop component.
+  --desktop-dev                      Install the development launcher without a native build.
 
 Node/npm handling:
   --npm-audit <off|check|fix|force>  npm vulnerability handling after npm install. Default: fix
@@ -99,6 +100,7 @@ install_biw=1
 install_ghidra=1
 install_ghidra_headless_mcp=1
 install_desktop=1
+desktop_dev=0
 npm_audit_mode="fix"
 install_playwright_browsers=1
 require_playwright_browsers=0
@@ -193,6 +195,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --no-ghidra-headless-mcp)
       install_ghidra_headless_mcp=0
+      shift
+      ;;
+    --desktop-dev)
+      desktop_dev=1
       shift
       ;;
     --no-desktop)
@@ -348,6 +354,8 @@ if [[ "$install_hbse" -eq 0 && ( "$hbse_service" != "none" || "$hbse_init" != "n
   exit 2
 fi
 
+target_dir="$(realpath -m "${CARGO_TARGET_DIR:-$repo_root/target}")"
+export CARGO_TARGET_DIR="$target_dir"
 bin_dir="$prefix/bin"
 etc_dir="$prefix/etc/vegvisir"
 share_dir="$prefix/share/vegvisir"
@@ -716,24 +724,24 @@ if [[ "$build" -eq 1 ]]; then
   fi
 fi
 
-install -m 0755 "$repo_root/target/release/vegvisir-rust" "$bin_dir/vegvisir-rust"
+install -m 0755 "$target_dir/release/vegvisir-rust" "$bin_dir/vegvisir-rust"
 ln -sfn "vegvisir-rust" "$bin_dir/vegvisir"
 
 if [[ "$install_agent_admin" -eq 1 ]]; then
-  install -m 0755 "$repo_root/target/release/vegvisir-agent-admin" "$bin_dir/vegvisir-agent-admin"
+  install -m 0755 "$target_dir/release/vegvisir-agent-admin" "$bin_dir/vegvisir-agent-admin"
 fi
 
 if [[ "$install_cms_cli" -eq 1 ]]; then
-  install -m 0755 "$repo_root/target/release/cms" "$bin_dir/cms-v2"
+  install -m 0755 "$target_dir/release/cms" "$bin_dir/cms-v2"
 fi
 
 if [[ "$install_skiller" -eq 1 ]]; then
-  install -m 0755 "$repo_root/target/release/skiller" "$bin_dir/skiller"
+  install -m 0755 "$target_dir/release/skiller" "$bin_dir/skiller"
 fi
 
 if [[ "$install_hbse" -eq 1 ]]; then
-  install -m 0755 "$repo_root/target/release/hbse" "$bin_dir/hbse"
-  install -m 0755 "$repo_root/target/release/hbse-broker" "$bin_dir/hbse-broker"
+  install -m 0755 "$target_dir/release/hbse" "$bin_dir/hbse"
+  install -m 0755 "$target_dir/release/hbse-broker" "$bin_dir/hbse-broker"
   "$bin_dir/hbse" --help >/dev/null
   "$bin_dir/hbse-broker" --help >/dev/null
   setup_hbse_vault_and_provider
@@ -879,10 +887,27 @@ if [[ "$install_desktop" -eq 1 ]]; then
     --exclude='src-tauri/target' \
     -cf - . | tar -C "$desktop_share_dir" -xf -
   run_npm_install_and_audit "$desktop_share_dir" "desktop component"
-  npm --prefix "$desktop_share_dir" run web:build
+  desktop_binary="$target_dir/desktop/release/vegvisir-desktop"
+  if [[ "$build" -eq 1 && "$desktop_dev" -eq 0 ]]; then
+    # Tauri's build step embeds the frontend and runs its type checks.
+    CARGO_TARGET_DIR="$target_dir/desktop" npm --prefix "$desktop_share_dir" run build -- --no-bundle
+    require_file "$desktop_binary"
+  else
+    npm --prefix "$desktop_share_dir" run web:build
+  fi
+  if [[ "$desktop_dev" -eq 0 && -x "$desktop_binary" ]]; then
+    install -m 0755 "$desktop_binary" "$desktop_share_dir/vegvisir-desktop"
+  else
+    echo "Using the desktop development launcher."
+  fi
   cat >"$bin_dir/vegvisir-desktop" <<EOF
 #!/usr/bin/env bash
 export VEGVISIR_DESKTOP_BRIDGE="\${VEGVISIR_DESKTOP_BRIDGE:-$bin_dir/vegvisir}"
+if [[ "\${1:-}" == --dev ]]; then
+  shift
+elif [[ -x "$desktop_share_dir/vegvisir-desktop" && "\$#" -eq 0 ]]; then
+  exec "$desktop_share_dir/vegvisir-desktop"
+fi
 exec npm --prefix "$desktop_share_dir" run dev -- "\$@"
 EOF
   chmod 0755 "$bin_dir/vegvisir-desktop"
