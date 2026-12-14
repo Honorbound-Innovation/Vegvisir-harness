@@ -132,6 +132,7 @@ pub struct TuiApplication {
     pending_assistant_paragraph_break: bool,
     pub pending_editor_action: Option<PendingEditorAction>,
     pub command_palette_open: bool,
+    palette_draft: Option<(String, Box<InputState>)>,
     pub help_overlay_open: bool,
     pub diff_overlay: Option<DiffOverlay>,
     pub diff_scroll_offset: usize,
@@ -1200,6 +1201,7 @@ impl TuiApplication {
             pending_assistant_paragraph_break: false,
             pending_editor_action: None,
             command_palette_open: false,
+            palette_draft: None,
             help_overlay_open: false,
             diff_overlay: None,
             diff_scroll_offset: 0,
@@ -2541,6 +2543,68 @@ mod tests {
         assert_eq!(action.id, "bug_goblin");
         assert!(action.path.ends_with("ka/bug_goblin.json"));
         assert!(action.path.exists());
+        Ok(())
+    }
+
+    #[test]
+    fn palette_cancel_search_and_read_only_commands_restore_the_draft() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;
+        let ctrl = |ch| KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL);
+        let esc = KeyEvent::from(KeyCode::Esc);
+        app.input.push_history("previous");
+        app.input.append_text("a🧭b", true);
+        app.input.move_cursor(-1);
+        app.handle_key_event(ctrl('p'));
+        app.handle_key_event(ctrl('p'));
+        app.handle_key_event(KeyEvent::from(KeyCode::Char('m')));
+        app.handle_key_event(esc);
+        assert_eq!(app.input.buffer, "a🧭b");
+        assert_eq!(app.input.paste_char_count, 3);
+        app.handle_key_event(ctrl('p'));
+        app.handle_key_event(ctrl('f'));
+        assert!(app.search_open);
+        app.handle_key_event(esc);
+        assert_eq!(app.input.buffer, "a🧭b");
+        app.handle_key_event(ctrl('p'));
+        app.input.set_buffer("/status");
+        app.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.input.buffer, "a🧭b");
+        assert_eq!(app.input.cursor, 2);
+        assert_eq!(app.input.history, ["previous"]);
+        app.input.append_text("!", false);
+        assert_eq!(app.input.buffer, "a🧭!b");
+        Ok(())
+    }
+
+    #[test]
+    fn palette_model_completion_keeps_draft_until_escape() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;
+        app.input.set_buffer("keep this");
+        app.open_command_palette();
+        app.input.set_buffer("/models");
+        app.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.input.buffer, "/model ");
+        assert!(app.info_overlay.is_some());
+        app.handle_key_event(KeyEvent::from(KeyCode::Esc));
+        app.handle_key_event(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.input.buffer, "keep this");
+        Ok(())
+    }
+
+    #[test]
+    fn palette_never_restores_a_draft_to_another_session() -> anyhow::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;
+        app.input.set_buffer("do not send");
+        let previous = app.session.session_id.clone();
+        app.open_command_palette();
+        app.input.set_buffer("/new fresh");
+        app.handle_key_event(KeyEvent::from(KeyCode::Enter));
+        assert_ne!(app.session.session_id, previous);
+        assert!(app.input.buffer.is_empty());
+        assert!(app.palette_draft.is_none());
         Ok(())
     }
 

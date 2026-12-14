@@ -207,6 +207,8 @@ impl TuiApplication {
             }
             KeyCode::Char('p') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.open_command_palette();
+                self.redraw_requested = true;
+                return;
             }
             KeyCode::Char('f') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.open_search();
@@ -218,32 +220,32 @@ impl TuiApplication {
                 self.input.append_text("\n", false);
             }
             KeyCode::Enter => {
-                if self.command_palette_open {
-                    // A palette item is a completion, not an override for text that the
-                    // user has already appended (for example `/goal start spec.md`).
-                    // Only replace the buffer when the selected replacement still extends
-                    // the current input; otherwise submit the typed command as-is.
-                    if self.palette_selection_extends_input() {
-                        self.accept_palette_selection_for_execution();
-                    }
-                    self.command_palette_open = false;
-                    self.handle_submit();
-                } else if self.should_execute_selected_slash_suggestion() {
-                    self.accept_palette_selection_for_execution();
-                    self.handle_submit();
+                // Preserve arguments already typed beyond a suggested command.
+                let complete = if self.command_palette_open {
+                    self.palette_selection_extends_input()
                 } else {
-                    self.handle_submit();
+                    self.should_execute_selected_slash_suggestion()
+                };
+                if complete {
+                    self.accept_palette_selection_for_execution();
                 }
+                self.command_palette_open = false;
+                self.handle_submit();
+                self.restore_palette_draft();
             }
             KeyCode::Tab => {
                 self.input.accept_suggestion();
             }
             KeyCode::Esc => {
-                if self.command_palette_open || self.input.buffer == "/" {
+                if self.command_palette_open
+                    || self.input.buffer == "/"
+                    || self.palette_draft.is_some()
+                {
                     self.input.clear();
                 }
                 self.command_palette_open = false;
                 self.input.update_suggestions(Vec::new());
+                self.restore_palette_draft();
             }
             _ if self.input.edit_key(key) => {}
             KeyCode::Up => {
@@ -557,11 +559,37 @@ impl TuiApplication {
     }
 
     pub(crate) fn open_command_palette(&mut self) {
+        if !self.command_palette_open
+            && !self.input.buffer.is_empty()
+            && self.palette_draft.is_none()
+        {
+            // Move the draft instead of copying a potentially large paste or the history.
+            let mut draft = std::mem::take(&mut self.input);
+            self.input.history = std::mem::take(&mut draft.history);
+            self.palette_draft = Some((self.session.session_id.clone(), Box::new(draft)));
+        }
         self.input.set_buffer("/");
         self.input.selected_suggestion = 0;
         self.command_palette_open = true;
         let suggestions = self.build_suggestions();
         self.input.update_suggestions(suggestions);
+    }
+
+    fn restore_palette_draft(&mut self) {
+        let Some((session_id, mut draft)) = self.palette_draft.take() else {
+            return;
+        };
+        if session_id != self.session.session_id {
+            return;
+        }
+        // Some commands prefill a follow-up, such as /models -> /model.
+        // Keep the draft available until that follow-up is submitted or dismissed.
+        if !self.input.buffer.is_empty() {
+            self.palette_draft = Some((session_id, draft));
+            return;
+        }
+        draft.history = std::mem::take(&mut self.input.history);
+        self.input = *draft;
     }
 
     fn palette_selection_extends_input(&self) -> bool {
@@ -610,7 +638,11 @@ impl TuiApplication {
 
     pub(crate) fn open_search(&mut self) {
         self.search_open = true;
-        self.command_palette_open = false;
+        if self.command_palette_open {
+            self.input.clear();
+            self.command_palette_open = false;
+            self.restore_palette_draft();
+        }
         self.input.update_suggestions(Vec::new());
         self.search_match_index = self
             .search_match_index

@@ -20,6 +20,7 @@ impl TuiApplication {
         next.cwd = self.cwd.display().to_string();
         next.context_limit = self.session.context_limit;
         self.session = next;
+        self.palette_draft = None;
         let _ = self.apply_session_workspace_state();
         format!("Started new session {}", self.session.session_id)
     }
@@ -136,6 +137,7 @@ impl TuiApplication {
         }
 
         self.session = loaded;
+        self.palette_draft = None;
         self.turn_repair(false);
         self.session.status = "ready".to_string();
         self.session.activity.clear();

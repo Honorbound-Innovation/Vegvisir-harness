@@ -10,6 +10,12 @@ Installed command:
 vegvisir
 ```
 
+## Editing a terminal draft
+
+Use **Ctrl+P** to open commands while writing. **Esc** restores your unsent draft at the original cursor position. Commands such as `/status` return you to the same draft. If a command fills in a follow-up such as `/model `, finish or dismiss it to restore your draft. Starting or loading another session discards the temporary draft.
+
+Both the chat composer and agent system prompt editor support **Ctrl+Left** and **Ctrl+Right** for word navigation, **Ctrl+W** to erase the preceding word and **Delete** to erase the next character. Left, Right and Backspace treat combined characters and emoji as single units. Large pastes show a compact preview at the end of the draft. Move into the text to expand the editor around your cursor.
+
 ## Top-Level Help
 
 ```text
