@@ -16,29 +16,7 @@ mkdir -p "$VEGVISIR_HOME" "$TMPDIR"
 npm --prefix components/usrl run build
 cargo fmt --all -- --check
 cargo check --workspace --locked
-test_args=(--test-threads=1)
-# A hosted runner may install bwrap but forbid user namespace creation.
-# Keep the policy, configuration and status tests, and report the exact
-# integration coverage missing from such a runner. Other errors must fail.
-if [[ "${GITHUB_ACTIONS:-}" == true ]] && command -v bwrap >/dev/null; then
-  if ! bwrap --ro-bind / / -- /bin/true 2>"$scratch/bwrap.err"; then
-    if ! grep -q 'setting up uid map: Permission denied' "$scratch/bwrap.err"; then
-      cat "$scratch/bwrap.err" >&2
-      exit 1
-    fi
-    for test_name in \
-      run_command_reports_bubblewrap_sandbox_metadata_when_enabled \
-      bubblewrap_unsets_secret_env_but_keeps_nonsecret_env \
-      bubblewrap_network_disable_is_reported_and_enforced \
-      bubblewrap_hidden_paths_env_hides_host_file \
-      strict_bubblewrap_allows_workspace_write_and_hides_host_tmp
-    do
-      echo "::warning::Runner denied Bubblewrap user namespaces. Skipping $test_name"
-      test_args+=(--skip "$test_name")
-    done
-  fi
-fi
-cargo test --workspace --locked --no-fail-fast -- "${test_args[@]}"
+cargo test --workspace --locked --no-fail-fast -- --test-threads=1
 cargo test --manifest-path components/msp/Cargo.toml --locked --workspace -- --test-threads=1
 cargo build --locked -p vegvisir-rust --bin vegvisir-rust
 python3 benchmarks/runner.py --run
