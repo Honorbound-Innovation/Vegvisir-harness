@@ -24,6 +24,21 @@ The full mode installs Rust/native build basics, Node/npm, Python/venv, Tauri/We
 
 `./install.sh --install-system-deps` delegates to this same script.
 
+## Isolated checks
+
+After installing native prerequisites, install the locked dependencies in each TypeScript component and install the test browser.
+
+```bash
+for component in desktop usrl solarium; do
+  npm --prefix "components/$component" ci
+done
+(cd components/desktop && npx playwright install chromium)
+(cd components/solarium && npx playwright install chromium)
+scripts/check.sh
+```
+
+Use `CHROMIUM_PATH=/usr/bin/chromium scripts/check.sh` to select a system browser for the desktop test. The script redirects the test home, XDG directories, temporary files and Vegvisir data to a fresh directory. It retains Cargo, Rustup and Playwright caches. Use this script for a full run so the tests do not pick up your usual SSO, sessions or memory. It covers the Rust workspace, standalone MSP, offline benchmarks, built-in evals, USRL, Solarium, the compiled desktop frontend, and native Tauri unit tests. GitHub Actions runs the same script for pull requests and pushes to dev and main.
+
 ## Build
 
 Build all Rust workspace crates:
@@ -321,11 +336,10 @@ For docs:
 grep -R "old-term" -n docs README.md
 ```
 
-For code:
+For the isolated regression suite, follow the setup above and run
 
 ```bash
-cargo check --workspace
-cargo test --workspace -- --test-threads=1
+scripts/check.sh
 ```
 
 Commit only coherent changes. Do not stage unrelated user work.

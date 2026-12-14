@@ -20,6 +20,14 @@ vegvisir/src/orchestrator.rs         Agent harness execution loop
 vegvisir/src/parallelism.rs          Hardware-aware bounded worker configuration/helpers
 vegvisir/src/model.rs                Model trait and scripted/local model support
 vegvisir/src/provider.rs             Provider abstraction and provider selection
+vegvisir/src/provider/conversation.rs  Turn execution, approvals, steering and output
+vegvisir/src/provider/budget.rs       History fitting and payload budgets
+vegvisir/src/provider/transport.rs    Bounded HTTP and stream retries
+vegvisir/src/provider/tool_calls.rs   Tool argument parsing and execution decisions
+vegvisir/src/provider/broker.rs       HBSE transport
+vegvisir/src/provider/media.rs        Attachment and image processing
+vegvisir/src/provider/reasoning.rs    Per-turn model configuration
+vegvisir/src/provider/{anthropic,google,openai,responses}.rs  Wire protocols
 vegvisir/src/openai_sso.rs           OpenAI SSO integration support
 vegvisir/src/tools.rs                Tool registry and tool implementations
 vegvisir/src/policy.rs               Tool/risk policy behavior
