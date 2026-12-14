@@ -16,7 +16,7 @@ use vegvisir_rust::{
 };
 
 #[derive(Parser)]
-#[command(name = "vegvisir", bin_name = "vegvisir")]
+#[command(name = "vegvisir", bin_name = "vegvisir", version)]
 struct Cli {
     #[arg(short, long)]
     prompt: Option<String>,

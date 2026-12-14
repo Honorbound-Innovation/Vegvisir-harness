@@ -79,6 +79,10 @@ The default `vegvisir` command starts the terminal UI. It is the main interactiv
 
 `vegvisir open-ai-compat-server` exposes an OpenAI-compatible local server surface so compatible clients can talk through Vegvisir’s provider/runtime boundary.
 
+The bridge supports `/v1/chat/completions` and `/v1/responses`. With `stream: true`, HTTP/1.1 clients receive server-sent events as provider deltas arrive. Providers that return a complete answer in one operation produce one text event. HTTP/1.0 clients receive a buffered event stream. Each chat completion keeps the same ID through its final event. Usage reflects the current turn and uses the runtime’s local estimate when the provider supplies no counts.
+
+Use a distinct `conversation_id` per conversation. The Responses endpoint resolves `previous_response_id` against the last 1,024 successful response IDs in this server process. An explicit conversation ID takes precedence. An unknown response ID retains the legacy behavior of acting as a session key. The server processes requests sequentially, and unnamed requests share the default conversation.
+
 ### Integrated Skiller passthrough
 
 `vegvisir skiller -- <args>` runs the Rust Skiller CLI from the monorepo, giving Vegvisir users access to skill compilation, validation, Forge artifacts, lifecycle reports, registry publication, and Agent Builder handoffs.
