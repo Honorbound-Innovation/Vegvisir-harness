@@ -21,13 +21,19 @@ const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const SCOPE: &str = "openid profile email offline_access api.connectors.read api.connectors.invoke";
 const DEFAULT_PORTS: [u16; 2] = [1455, 1457];
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct OpenAISsoTokens {
     pub id_token: String,
     pub access_token: String,
     pub refresh_token: String,
     pub account_id: String,
     pub last_refresh: f64,
+}
+
+impl std::fmt::Debug for OpenAISsoTokens {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("OpenAISsoTokens { [redacted] }")
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -634,6 +640,11 @@ mod tests {
             id_token: String::new(),
             last_refresh: 1.0,
         }
+    }
+
+    #[test]
+    fn debug_output_omits_credentials_and_account() {
+        assert_eq!(format!("{:?}", expired()), "OpenAISsoTokens { [redacted] }");
     }
 
     #[test]
