@@ -93,7 +93,9 @@ export class SolariumJsonRpcClient {
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.rl = createInterface({ input: options.input, crlfDelay: Infinity });
     this.rl.on("line", (line) => this.handleLine(line));
-    this.rl.on("close", () => this.rejectAll(new Error("JSON-RPC input closed")));
+    this.rl.on("close", () => {
+      if (!this.closed) this.fail(new Error("JSON-RPC input closed"));
+    });
     options.input.on("error", (error) => this.rejectAll(error));
     options.output.on("error", (error) => this.rejectAll(error));
   }
@@ -128,16 +130,21 @@ export class SolariumJsonRpcClient {
     const id = this.nextId++;
     const request: JsonRpcRequest = { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
 
-    const promise = new Promise<T>((resolve, reject) => {
+    const line = JSON.stringify(request) + "\n";
+    return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`JSON-RPC request timed out: ${method}`));
       }, this.requestTimeoutMs);
       this.pending.set(id, { resolve: resolve as (value: unknown) => void, reject, timer });
+      try {
+        this.options.output.write(line);
+      } catch (error) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(error);
+      }
     });
-
-    this.options.output.write(`${JSON.stringify(request)}\n`);
-    return promise;
   }
 
   notify(method: string, params?: unknown): void {
@@ -149,9 +156,9 @@ export class SolariumJsonRpcClient {
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.rejectAll(new Error("JSON-RPC client closed"));
     this.rl.close();
     this.options.output.end();
-    this.rejectAll(new Error("JSON-RPC client closed"));
   }
 
   /** Reject any pending requests with the given error and close the client. */
@@ -172,7 +179,7 @@ export class SolariumJsonRpcClient {
       return;
     }
 
-    if (response.id === null || response.id === undefined) return;
+    if (!response || response.id === null || response.id === undefined) return;
     const pending = this.pending.get(response.id);
     if (!pending) return;
     this.pending.delete(response.id);

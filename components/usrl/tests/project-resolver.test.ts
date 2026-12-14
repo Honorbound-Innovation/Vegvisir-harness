@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -86,4 +86,17 @@ test("reports missing import files", () => {
   assert.ok(result.loader_issues.length > 0);
   assert.equal(result.loader_issues[0].code, "IMPORT_NOT_FOUND");
   assert.ok(result.loader_issues[0].message.includes("Import file not found"));
+});
+
+test("resolves cyclic and shared imports once in declaration order", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "usrl-imports-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const files = ["root", "a", "common", "b"].map(name => join(dir, name + ".usrl"));
+  writeFileSync(files[0], 'import "./a"; import "./b";');
+  writeFileSync(files[1], 'import "./common";');
+  writeFileSync(files[2], 'import "./root";');
+  writeFileSync(files[3], 'import "./common";');
+  const result = resolveProject(files[0]);
+  assert.deepEqual(result.modules.map(module => module.filePath), files);
+  assert.deepEqual(result.loader_issues, []);
 });

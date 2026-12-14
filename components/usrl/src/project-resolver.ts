@@ -97,10 +97,12 @@ export function resolveProject(entryFile: string): ProjectResolutionResult {
   const visited = new Set<string>();
   const loaderIssues: ResolutionIssue[] = [];
 
-  const loadRecursive = (filePath: string): void => {
-    const abs = resolvePath(filePath);
+  // Preserve depth-first declaration order without growing the JS call stack.
+  const pending = [root];
+  while (pending.length) {
+    const abs = resolvePath(pending.pop()!);
     if (visited.has(abs)) {
-      return;
+      continue;
     }
     visited.add(abs);
 
@@ -111,7 +113,7 @@ export function resolveProject(entryFile: string): ProjectResolutionResult {
         line: 1,
         column: 1,
       });
-      return;
+      continue;
     }
 
     const source = readFileSync(abs, "utf8");
@@ -119,13 +121,10 @@ export function resolveProject(entryFile: string): ProjectResolutionResult {
     const imports = extractImports(program.declarations);
     modules.push({ filePath: abs, program, imports });
 
-    for (const sourceImport of imports) {
-      const resolved = resolveImportPath(abs, sourceImport);
-      loadRecursive(resolved);
+    for (let i = imports.length - 1; i >= 0; i--) {
+      pending.push(resolveImportPath(abs, imports[i]));
     }
-  };
-
-  loadRecursive(root);
+  }
 
   const merged = mergePrograms(modules);
   const validationIssues = validateProgram(merged);

@@ -171,3 +171,20 @@ function onceLine(stream) {
     stream.on("data", onData);
   });
 }
+
+test("client rejects outstanding and future calls on EOF", async () => {
+  const input = new PassThrough();
+  const client = new SolariumJsonRpcClient({ input, output: new PassThrough() });
+  const outstanding = client.ping();
+  input.end();
+  await assert.rejects(outstanding, /input closed/);
+  await assert.rejects(client.ping(), /client is closed/);
+});
+
+test("unserializable requests leave no timers behind", async () => {
+  const client = new SolariumJsonRpcClient({ input: new PassThrough(), output: new PassThrough() });
+  const args = {};
+  args.self = args;
+  await assert.rejects(client.call("test", args), /circular/i);
+  client.close();
+});
