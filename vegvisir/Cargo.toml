@@ -47,6 +47,7 @@ sha2 = "0.10"
 tempfile = "3"
 tiny_http = "0.12"
 tiktoken-rs = "0.6"
+unicode-segmentation = "1.13"
 unicode-width = "0.2"
 ureq = { version = "2", features = ["json"] }
 urlencoding = "2"

@@ -1320,6 +1320,7 @@ struct AdminTuiState {
     validation_overlay_scroll: u16,
     validation_report: Option<ValidationReport>,
     prompt_editor: InputState,
+    prompt_width: usize,
     filter: String,
     input: String,
     action_selected: usize,
@@ -1579,7 +1580,15 @@ fn run_admin_tui_inner(
         let selected_id = profiles
             .get(state.selected)
             .map(|profile| profile.id.as_str());
-        terminal.draw(|frame| draw_admin_tui(frame, &profiles, selected_id, &state))?;
+        terminal.draw(|frame| {
+            if state.mode == AdminTuiMode::PromptInput {
+                state.prompt_width = prompt_overlay_area(frame.area())
+                    .width
+                    .saturating_sub(4)
+                    .max(1) as usize;
+            }
+            draw_admin_tui(frame, &profiles, selected_id, &state)
+        })?;
         if event::poll(Duration::from_millis(150))?
             && let Event::Key(key) = event::read()?
             && handle_admin_tui_key_safely(admin, &mut state, &profiles, key)?
@@ -2350,16 +2359,12 @@ fn handle_admin_tui_prompt_key(
         KeyCode::Enter => {
             state.prompt_editor.append_text("\n", false);
         }
-        KeyCode::Backspace => state.prompt_editor.backspace(),
-        KeyCode::Left => state.prompt_editor.move_cursor(-1),
-        KeyCode::Right => state.prompt_editor.move_cursor(1),
-        KeyCode::Up => {
-            let width = 72usize;
-            state.prompt_editor.move_cursor_vertical(-1, width);
-        }
-        KeyCode::Down => {
-            let width = 72usize;
-            state.prompt_editor.move_cursor_vertical(1, width);
+        _ if state.prompt_editor.edit_key(key) => {}
+        KeyCode::Up | KeyCode::Down => {
+            let direction = if key.code == KeyCode::Up { -1 } else { 1 };
+            state
+                .prompt_editor
+                .move_cursor_vertical(direction, state.prompt_width);
         }
         KeyCode::Home => state.prompt_editor.move_cursor_home(),
         KeyCode::End => state.prompt_editor.move_cursor_end(),
@@ -3841,13 +3846,17 @@ fn render_action_menu(frame: &mut ratatui::Frame<'_>, area: Rect, state: &AdminT
     );
 }
 
+fn prompt_overlay_area(area: Rect) -> Rect {
+    centered_rect(90, 84, area)
+}
+
 fn render_prompt_editor_overlay(
     frame: &mut ratatui::Frame<'_>,
     area: Rect,
     state: &AdminTuiState,
     selected_id: Option<&str>,
 ) {
-    let overlay_area = centered_rect(90, 84, area);
+    let overlay_area = prompt_overlay_area(area);
     frame.render_widget(Clear, overlay_area);
     frame.render_widget(
         Block::default()
@@ -3902,13 +3911,16 @@ fn render_prompt_editor_overlay(
     let total_rows = state.prompt_editor.visual_line_count(prompt_width);
     let (cursor_row, cursor_col) = state.prompt_editor.visual_cursor_position(prompt_width);
     let max_rows = chunks[1].height.saturating_sub(2) as usize;
-    let scroll_row = cursor_row.saturating_sub(max_rows.saturating_sub(1));
-    let visible_row = cursor_row.saturating_sub(scroll_row);
+    let view = state.prompt_editor.viewport(prompt_width, max_rows);
+    let visible_row = view.cursor.0;
+    let lines = view
+        .rows
+        .into_iter()
+        .map(|line| Line::from(crate::ui::input::sanitize_display_text(line)))
+        .collect::<Vec<_>>();
     frame.render_widget(
-        Paragraph::new(state.prompt_editor.buffer.clone())
+        Paragraph::new(lines)
             .style(Style::default().fg(TUI_FG).bg(TUI_PANEL))
-            .wrap(Wrap { trim: false })
-            .scroll((scroll_row as u16, 0))
             .block(admin_tui_block("System prompt", TUI_BORDER)),
         chunks[1],
     );

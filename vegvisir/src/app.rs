@@ -1406,9 +1406,8 @@ impl TuiApplication {
                     .ok()
                     .map(|(width, _)| width as usize)
             })
-            .unwrap_or(80)
-            .max(50);
-        width.saturating_sub(2).max(1)
+            .unwrap_or(80);
+        crate::tui2::composer_width(width)
     }
 
     fn push_system_message(&mut self, content: impl Into<String>) {

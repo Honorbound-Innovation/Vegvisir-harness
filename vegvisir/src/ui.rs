@@ -1,7 +1,23 @@
 pub mod input {
     use crate::core::{MAX_INPUT_BUFFER_BYTES, enforce_input_history_limits};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-    use unicode_width::UnicodeWidthChar;
+    use unicode_segmentation::UnicodeSegmentation;
+
+    mod layout;
+
+    pub(crate) fn sanitize_display_text(text: &str) -> String {
+        let mut out = String::with_capacity(text.len());
+        for ch in text.chars() {
+            match ch {
+                '\t' => out.push_str("    "),
+                '\r' => out.push('␍'),
+                '\u{1b}' => out.push('␛'),
+                ch if ch.is_control() => out.push('�'),
+                ch => out.push(ch),
+            }
+        }
+        out
+    }
 
     // Crossterm decodes the terminal BS byte as Ctrl+H. Extended keyboard
     // protocols can also deliver the control character itself.
@@ -57,6 +73,14 @@ pub mod input {
                 self.selected_suggestion = 0;
                 return;
             }
+            // Arguments are already filtered by the command-specific completer.
+            // Normalize the prefix once, not separately for every candidate.
+            let query = self
+                .buffer
+                .trim()
+                .trim_start_matches('/')
+                .to_ascii_lowercase();
+            let has_arguments = self.buffer.contains(' ');
             self.suggestions = suggestions
                 .into_iter()
                 .filter(|suggestion| {
@@ -64,20 +88,14 @@ pub mod input {
                         .replacement
                         .as_deref()
                         .unwrap_or(&suggestion.value);
-                    let query = self
-                        .buffer
-                        .trim()
-                        .trim_start_matches('/')
-                        .to_ascii_lowercase();
-                    let replacement_search =
-                        replacement.trim_start_matches('/').to_ascii_lowercase();
-                    let description_search = suggestion.description.to_ascii_lowercase();
-                    replacement.starts_with(&self.buffer)
-                        || self.buffer.ends_with(' ')
-                        || self.buffer.contains(' ')
+                    has_arguments
+                        || replacement.starts_with(&self.buffer)
                         || (!query.is_empty()
-                            && (replacement_search.contains(&query)
-                                || description_search.contains(&query)))
+                            && (replacement
+                                .trim_start_matches('/')
+                                .to_ascii_lowercase()
+                                .contains(&query)
+                                || suggestion.description.to_ascii_lowercase().contains(&query)))
                 })
                 .collect();
             self.selected_suggestion = self
@@ -151,74 +169,102 @@ pub mod input {
             }
             self.buffer.insert_str(self.cursor_byte, text);
             self.cursor_byte += text.len();
-            self.cursor += text.chars().count();
+            let inserted = text.chars().count();
+            self.cursor += inserted;
             if pasted {
-                self.paste_char_count += text.chars().count();
+                self.paste_char_count += inserted;
             }
+        }
+
+        pub(crate) fn edit_key(&mut self, key: KeyEvent) -> bool {
+            match key.code {
+                KeyCode::Backspace => self.backspace(),
+                KeyCode::Delete => self.delete_forward(),
+                KeyCode::Char('w') if key.modifiers == KeyModifiers::CONTROL => {
+                    let start = self.previous_word();
+                    if start < self.cursor_byte {
+                        self.erase(start, self.cursor_byte);
+                    }
+                }
+                KeyCode::Left if key.modifiers == KeyModifiers::CONTROL => {
+                    self.seek_byte(self.previous_word());
+                }
+                KeyCode::Right if key.modifiers == KeyModifiers::CONTROL => {
+                    let rest = &self.buffer[self.cursor_byte..];
+                    let end = rest
+                        .split_word_bound_indices()
+                        .find(|(_, word)| !word.trim().is_empty())
+                        .map_or(rest.len(), |(i, word)| i + word.len());
+                    self.seek_byte(self.cursor_byte + end);
+                }
+                KeyCode::Left => self.move_cursor(-1),
+                KeyCode::Right => self.move_cursor(1),
+                _ => return false,
+            }
+            true
+        }
+
+        fn previous_word(&self) -> usize {
+            self.buffer[..self.cursor_byte]
+                .split_word_bound_indices()
+                .rfind(|(_, word)| !word.trim().is_empty())
+                .map_or(0, |(i, _)| i)
+        }
+
+        fn seek_byte(&mut self, target: usize) {
+            if target < self.cursor_byte {
+                self.cursor -= self.buffer[target..self.cursor_byte].chars().count();
+            } else {
+                self.cursor += self.buffer[self.cursor_byte..target].chars().count();
+            }
+            self.cursor_byte = target;
+            self.preferred_column = None;
         }
 
         pub fn backspace(&mut self) {
-            if self.cursor == 0 {
-                return;
+            if let Some(prev) = self.buffer[..self.cursor_byte].graphemes(true).next_back() {
+                self.erase(self.cursor_byte - prev.len(), self.cursor_byte);
             }
-            let end = self.cursor_byte;
-            let start = self.buffer[..end]
-                .char_indices()
-                .next_back()
-                .map(|(index, _)| index)
-                .unwrap_or(0);
+        }
+
+        pub fn delete_forward(&mut self) {
+            if let Some(next) = self.buffer[self.cursor_byte..].graphemes(true).next() {
+                self.erase(self.cursor_byte, self.cursor_byte + next.len());
+            }
+        }
+
+        fn erase(&mut self, start: usize, end: usize) {
+            self.cursor -= self.buffer[start..self.cursor_byte].chars().count();
             self.buffer.replace_range(start..end, "");
             self.cursor_byte = start;
-            self.cursor -= 1;
-            self.paste_char_count = self.paste_char_count.min(self.buffer.chars().count());
-            self.history_index = None;
-            self.history_draft = None;
-            self.preferred_column = None;
+            if self.paste_char_count > self.cursor {
+                self.paste_char_count = self
+                    .paste_char_count
+                    .min(self.cursor + self.buffer[start..].chars().count());
+            }
+            self.reset_history_navigation();
         }
 
         pub fn move_cursor(&mut self, delta: isize) {
-            let len = self.buffer.chars().count() as isize;
-            self.cursor = (self.cursor as isize + delta).clamp(0, len) as usize;
-            self.cursor_byte = char_to_byte_index(&self.buffer, self.cursor);
             self.preferred_column = None;
-        }
-
-        pub fn visual_line_count(&self, width: usize) -> usize {
-            visual_line_spans(&self.buffer, width).len()
-        }
-
-        pub fn visible_visual_cursor_position(
-            &self,
-            width: usize,
-            max_rows: usize,
-        ) -> (usize, usize) {
-            let (line, col) = self.visual_cursor_position(width);
-            let total = self.visual_line_count(width);
-            let hidden_rows = total.saturating_sub(max_rows.max(1));
-            (line.saturating_sub(hidden_rows), col)
-        }
-
-        pub fn visual_cursor_position(&self, width: usize) -> (usize, usize) {
-            visual_cursor_position(&self.buffer, self.cursor, width)
-        }
-
-        pub fn move_cursor_vertical(&mut self, delta: isize, width: usize) -> bool {
-            let spans = visual_line_spans(&self.buffer, width);
-            if spans.len() <= 1 {
-                return false;
+            if delta < 0 {
+                for prev in self.buffer[..self.cursor_byte]
+                    .graphemes(true)
+                    .rev()
+                    .take(delta.unsigned_abs())
+                {
+                    self.cursor_byte -= prev.len();
+                    self.cursor -= prev.chars().count();
+                }
+            } else {
+                for next in self.buffer[self.cursor_byte..]
+                    .graphemes(true)
+                    .take(delta as usize)
+                {
+                    self.cursor_byte += next.len();
+                    self.cursor += next.chars().count();
+                }
             }
-            let (line, column) =
-                visual_cursor_position_from_spans(&self.buffer, &spans, self.cursor);
-            let target_line = line as isize + delta;
-            if target_line < 0 || target_line >= spans.len() as isize {
-                return false;
-            }
-            let preferred = self.preferred_column.unwrap_or(column);
-            self.preferred_column = Some(preferred);
-            let (start, len) = spans[target_line as usize];
-            self.cursor = cursor_for_display_column(&self.buffer, start, len, preferred);
-            self.cursor_byte = char_to_byte_index(&self.buffer, self.cursor);
-            true
         }
 
         pub fn move_cursor_home(&mut self) {
@@ -324,87 +370,62 @@ pub mod input {
             .unwrap_or(value.len())
     }
 
-    fn visual_cursor_position(value: &str, cursor: usize, width: usize) -> (usize, usize) {
-        let spans = visual_line_spans(value, width);
-        visual_cursor_position_from_spans(value, &spans, cursor)
-    }
-
-    fn visual_cursor_position_from_spans(
-        value: &str,
-        spans: &[(usize, usize)],
-        cursor: usize,
-    ) -> (usize, usize) {
-        for (line, (start, len)) in spans.iter().copied().enumerate() {
-            if cursor >= start && cursor <= start + len {
-                return (line, display_width_between(value, start, cursor));
-            }
-        }
-        spans
-            .last()
-            .map(|(start, len)| {
-                (
-                    spans.len().saturating_sub(1),
-                    display_width_between(value, *start, cursor.min(*start + *len)),
-                )
-            })
-            .unwrap_or((0, 0))
-    }
-
-    fn cursor_for_display_column(value: &str, start: usize, len: usize, column: usize) -> usize {
-        let mut used = 0;
-        for (offset, ch) in value.chars().skip(start).take(len).enumerate() {
-            let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if used + ch_width > column {
-                return start + offset;
-            }
-            used += ch_width;
-        }
-        start + len
-    }
-
-    fn display_width_between(value: &str, start: usize, end: usize) -> usize {
-        value
-            .chars()
-            .skip(start)
-            .take(end.saturating_sub(start))
-            .map(|ch| UnicodeWidthChar::width(ch).unwrap_or(0))
-            .sum()
-    }
-
-    fn visual_line_spans(value: &str, width: usize) -> Vec<(usize, usize)> {
-        let width = width.max(1);
-        if value.is_empty() {
-            return vec![(0, 0)];
-        }
-        let mut spans = Vec::new();
-        let mut start = 0;
-        let mut len = 0;
-        let mut current_width = 0;
-        for (index, ch) in value.chars().enumerate() {
-            if ch == '\n' {
-                spans.push((start, len));
-                start = index + 1;
-                len = 0;
-                current_width = 0;
-                continue;
-            }
-            let ch_width = UnicodeWidthChar::width(ch).unwrap_or(0);
-            if current_width + ch_width > width && len > 0 {
-                spans.push((start, len));
-                start = index;
-                len = 0;
-                current_width = 0;
-            }
-            len += 1;
-            current_width += ch_width;
-        }
-        spans.push((start, len));
-        spans
-    }
-
     #[cfg(test)]
     mod tests {
         use super::InputState;
+
+        #[test]
+        fn editing_uses_grapheme_boundaries_and_retains_byte_offsets() {
+            let mut input = InputState::default();
+            input.set_buffer("x👩‍💻e\u{301}🇨🇦!");
+            input.move_cursor(-2);
+            assert_eq!(&input.buffer[input.cursor_byte..], "🇨🇦!");
+            input.backspace();
+            assert_eq!(input.buffer, "x👩‍💻🇨🇦!");
+            input.delete_forward();
+            assert_eq!(input.buffer, "x👩‍💻!");
+            input.move_cursor(-1);
+            input.delete_forward();
+            input.append_text("🌲", false);
+            assert_eq!(input.buffer, "x🌲!");
+            assert_eq!(input.cursor, 2);
+            assert_eq!(input.cursor_byte, "x🌲".len());
+        }
+
+        #[test]
+        fn word_editing_retains_the_suffix() {
+            use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+            let ctrl = |code| KeyEvent::new(code, KeyModifiers::CONTROL);
+            let mut input = InputState::default();
+            input.set_buffer("café 🧭 rest");
+            input.edit_key(ctrl(KeyCode::Left));
+            input.edit_key(ctrl(KeyCode::Char('w')));
+            assert_eq!(input.buffer, "café rest");
+            input.edit_key(ctrl(KeyCode::Left));
+            assert_eq!(input.cursor, 0);
+            input.edit_key(ctrl(KeyCode::Right));
+            assert_eq!(input.cursor_byte, "café".len());
+            input.edit_key(KeyEvent::from(KeyCode::Delete));
+            assert_eq!(input.buffer, "caférest");
+        }
+
+        #[test]
+        fn wrapped_cursor_selects_the_row_that_owns_the_next_character() {
+            let mut input = InputState::default();
+            input.set_buffer("1234abcdef");
+            input.move_cursor_home();
+            assert!(input.move_cursor_vertical(1, 4));
+            assert_eq!(input.visual_cursor_position(4), (1, 0));
+            assert!(input.move_cursor_vertical(1, 4));
+            input.append_text("!", false);
+            assert_eq!(input.buffer, "1234abcd!ef");
+            input.set_buffer("a\t👩‍💻\n界ab");
+            assert_eq!(input.visual_line_count(7), 2);
+            input.move_cursor_vertical(-1, 7);
+            assert_eq!(input.visual_cursor_position(7), (0, 1));
+            input.move_cursor_vertical(1, 7);
+            assert_eq!(input.visual_cursor_position(7), (1, 4));
+        }
 
         #[test]
         fn visual_cursor_tracks_multiline_input_with_tail_clipping() {

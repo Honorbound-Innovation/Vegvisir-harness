@@ -4890,9 +4890,9 @@ fn tui_up_down_preserve_input_cursor_column_across_wrapped_lines() -> anyhow::Re
     let home = tmp.path().join("home");
     let mut app = TuiApplication::with_data_root(tmp.path(), &home)?;
     app.renderer.viewport = Some((12, 24));
-    app.input
-        .set_buffer(format!("{}{}", "a".repeat(48), "b".repeat(12)));
-    app.input.cursor = 6;
+    app.input.set_buffer("abcdefghijklmno");
+    app.input.move_cursor_home();
+    app.input.move_cursor(6);
     app.handle_key_event(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Up,
         crossterm::event::KeyModifiers::NONE,
@@ -4903,7 +4903,7 @@ fn tui_up_down_preserve_input_cursor_column_across_wrapped_lines() -> anyhow::Re
         crossterm::event::KeyCode::Down,
         crossterm::event::KeyModifiers::NONE,
     ));
-    assert_eq!(app.input.cursor, 54);
+    assert_eq!(app.input.cursor, 14);
 
     app.handle_key_event(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Up,
@@ -4913,7 +4913,7 @@ fn tui_up_down_preserve_input_cursor_column_across_wrapped_lines() -> anyhow::Re
 
     app.input.history = vec!["previous".to_string()];
     app.input.set_buffer("current");
-    app.input.cursor = 0;
+    app.input.move_cursor_home();
     app.handle_key_event(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Up,
         crossterm::event::KeyModifiers::NONE,
@@ -4922,7 +4922,8 @@ fn tui_up_down_preserve_input_cursor_column_across_wrapped_lines() -> anyhow::Re
     assert_eq!(app.input.cursor, 0);
 
     app.input.set_buffer("abc\ndefghij\nxy");
-    app.input.cursor = 6;
+    app.input.move_cursor_home();
+    app.input.move_cursor(6);
     app.handle_key_event(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Down,
         crossterm::event::KeyModifiers::NONE,

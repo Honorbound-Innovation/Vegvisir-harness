@@ -245,15 +245,13 @@ impl TuiApplication {
                 self.command_palette_open = false;
                 self.input.update_suggestions(Vec::new());
             }
-            KeyCode::Backspace => {
-                self.input.backspace();
-            }
+            _ if self.input.edit_key(key) => {}
             KeyCode::Up => {
                 if !self.input.move_selection(-1) {
                     let input_width = self.input_edit_width();
                     if self.input.cursor == 0 {
                         self.input.history_move(-1);
-                    } else if self.input.visual_line_count(input_width) > 1 {
+                    } else {
                         self.input.move_cursor_vertical(-1, input_width);
                     }
                 }
@@ -261,18 +259,14 @@ impl TuiApplication {
             KeyCode::Down => {
                 if !self.input.move_selection(1) {
                     let input_width = self.input_edit_width();
-                    if self.input.cursor == 0 {
+                    if self.input.cursor == 0
+                        && (self.input.history_index.is_some() || self.input.buffer.is_empty())
+                    {
                         self.input.history_move(1);
-                    } else if self.input.visual_line_count(input_width) > 1 {
+                    } else {
                         self.input.move_cursor_vertical(1, input_width);
                     }
                 }
-            }
-            KeyCode::Left => {
-                self.input.move_cursor(-1);
-            }
-            KeyCode::Right => {
-                self.input.move_cursor(1);
             }
             KeyCode::PageUp => {
                 if self.command_palette_open {

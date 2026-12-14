@@ -19,7 +19,7 @@ use crate::{
     },
     core::{Attachment, ChatMessage},
     guardrails::ApprovalRequest,
-    ui::input::InputState,
+    ui::input::{InputState, sanitize_display_text},
 };
 
 const BG: Color = Color::Rgb(16, 21, 23);
@@ -88,7 +88,7 @@ pub fn draw(f: &mut Frame<'_>, app: &mut TuiApplication) {
     if activity_height > 0 {
         draw_activity_strip(f, app, pending.as_ref(), chunks[2]);
     }
-    draw_input(f, app, chunks[3]);
+    let input_cursor = draw_input(f, app, chunks[3]);
     draw_status(f, app, chunks[4]);
     draw_suggestions(f, app, chunks[3], area);
     if app.help_overlay_open {
@@ -127,7 +127,7 @@ pub fn draw(f: &mut Frame<'_>, app: &mut TuiApplication) {
         );
     }
     if app.sudo_password_prompt.is_none() {
-        set_input_cursor(f, app, chunks[3]);
+        f.set_cursor_position(input_cursor);
     }
 }
 
@@ -2611,7 +2611,12 @@ fn table_line(cells: &[String], width: usize, style: Style) -> Line<'static> {
     Line::from(spans)
 }
 
-fn draw_input(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
+pub(crate) fn composer_width(terminal_width: usize) -> usize {
+    // The input panel has a border and one cell of padding on each side.
+    terminal_width.saturating_sub(4).max(1)
+}
+
+fn draw_input(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) -> Position {
     let focused = app.session.status != "streaming";
     let title = if app.input.buffer.starts_with('/') {
         " command "
@@ -2620,7 +2625,8 @@ fn draw_input(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
     };
     let border_style = if focused { CYAN } else { BORDER };
     let max_rows = area.height.saturating_sub(2).max(1) as usize;
-    let lines = input_lines(&app.input, area.width.saturating_sub(4) as usize, max_rows);
+    let width = composer_width(area.width as usize);
+    let (lines, (row, col)) = input_lines(&app.input, width, max_rows);
     let paragraph = Paragraph::new(lines)
         .style(Style::default().fg(FG).bg(PANEL))
         .block(
@@ -2629,9 +2635,12 @@ fn draw_input(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
                 .borders(Borders::ALL)
                 .border_style(Style::default().fg(border_style))
                 .padding(Padding::horizontal(1)),
-        )
-        .wrap(Wrap { trim: false });
+        );
     f.render_widget(paragraph, area);
+    Position::new(
+        (area.x + 2 + col.min(width) as u16).min(area.right().saturating_sub(1)),
+        (area.y + 1 + row as u16).min(area.bottom().saturating_sub(1)),
+    )
 }
 
 fn draw_suggestions(f: &mut Frame<'_>, app: &TuiApplication, input_area: Rect, screen: Rect) {
@@ -2727,6 +2736,14 @@ fn help_overlay_lines(app: &TuiApplication, width: usize, height: usize) -> Vec<
             Span::styled(" newline   ", Style::default().fg(DIM)),
             Span::styled("Ctrl+P", Style::default().fg(CYAN)),
             Span::styled(" commands", Style::default().fg(DIM)),
+        ]),
+        Line::from(vec![
+            Span::styled("Ctrl+←/→", Style::default().fg(CYAN)),
+            Span::styled(" move by word   ", Style::default().fg(DIM)),
+            Span::styled("Ctrl+W", Style::default().fg(CYAN)),
+            Span::styled(" erase previous word   ", Style::default().fg(DIM)),
+            Span::styled("Delete", Style::default().fg(CYAN)),
+            Span::styled(" erase next character", Style::default().fg(DIM)),
         ]),
         Line::from(vec![
             Span::styled("PgUp/PgDn", Style::default().fg(CYAN)),
@@ -3485,43 +3502,37 @@ fn command_palette_lines(
     lines
 }
 
-fn input_lines(input: &InputState, width: usize, max_rows: usize) -> Vec<Line<'static>> {
-    let width = width.max(1);
-    let max_rows = max_rows.max(1);
+fn input_lines(
+    input: &InputState,
+    width: usize,
+    max_rows: usize,
+) -> (Vec<Line<'static>>, (usize, usize)) {
     if input.buffer.is_empty() {
-        return vec![Line::from(Span::styled(
-            "Ask anything, @tag files/folders, use skills, or / for commands",
-            Style::default().fg(DIM),
-        ))];
-    }
-    if should_collapse_paste(input, width) {
-        let marker = format!("[Pasted {} characters]", input.paste_char_count);
-        let mut lines = vec![Line::from(Span::styled(
-            truncate(&marker, width),
-            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
-        ))];
-        let preview_width = width.saturating_sub(2).max(1);
-        let preview = paste_tail_preview(&input.buffer, preview_width, max_rows.saturating_sub(1));
-        for line in preview {
-            lines.push(Line::from(vec![
-                Span::styled(" ", Style::default().fg(DIM)),
-                Span::styled(line, Style::default().fg(DIM)),
-            ]));
-        }
-        return tail_lines(lines, max_rows);
+        return (
+            vec![Line::from(Span::styled(
+                "Ask anything, @tag files/folders, use skills, or / for commands",
+                Style::default().fg(DIM),
+            ))],
+            (0, 0),
+        );
     }
     let mut lines = Vec::new();
-    for raw in input.buffer.split('\n') {
-        let wrapped = wrap_preserve(raw, width);
-        if wrapped.is_empty() {
-            lines.push(Line::from(""));
-        } else {
-            for piece in wrapped {
-                lines.push(Line::from(Span::styled(piece, Style::default().fg(FG))));
-            }
-        }
+    if max_rows > 1 && should_collapse_paste(input, width) {
+        let marker = format!("[Pasted {} characters]", input.paste_char_count);
+        lines.push(Line::from(Span::styled(
+            truncate(&marker, width),
+            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+        )));
     }
-    tail_lines(lines, max_rows)
+    let view = input.viewport(width, max_rows.saturating_sub(lines.len()));
+    let cursor = (view.cursor.0 + lines.len(), view.cursor.1);
+    lines.extend(view.rows.into_iter().map(|line| {
+        Line::from(Span::styled(
+            sanitize_display_text(line),
+            Style::default().fg(FG),
+        ))
+    }));
+    (lines, cursor)
 }
 
 fn draw_status(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
@@ -3726,66 +3737,16 @@ fn approval_arg_preview(
     lines
 }
 
-fn set_input_cursor(f: &mut Frame<'_>, app: &TuiApplication, area: Rect) {
-    let width = area.width.saturating_sub(4).max(1) as usize;
-    if should_collapse_paste(&app.input, width) {
-        let marker = format!("[Pasted {} characters]", app.input.paste_char_count);
-        let x = area.x + 2 + truncate(&marker, width).width().min(width) as u16;
-        let y = area.y + 1;
-        f.set_cursor_position(Position::new(x, y));
-        return;
-    }
-    let max_content_rows = area.height.saturating_sub(2).max(1) as usize;
-    let (line, col) = app
-        .input
-        .visible_visual_cursor_position(width, max_content_rows);
-    let row = line.min(max_content_rows.saturating_sub(1)) as u16;
-    let x = area.x + 2 + (col.min(width) as u16);
-    let y = area.y + 1 + row;
-    f.set_cursor_position(Position::new(x, y));
-}
-
 fn input_height(input: &InputState, terminal_width: u16) -> u16 {
-    let width = terminal_width.saturating_sub(4).max(1) as usize;
+    let width = composer_width(terminal_width as usize);
     if should_collapse_paste(input, width) {
         return 4;
     }
-    let rows = input.visual_line_count(width).clamp(1, 8) as u16;
-    rows + 2
+    input.height_up_to(width, 8) as u16 + 2
 }
 
 fn should_collapse_paste(input: &InputState, width: usize) -> bool {
-    input.paste_char_count > width.max(80)
-}
-
-fn paste_tail_preview(text: &str, width: usize, max_rows: usize) -> Vec<String> {
-    if max_rows == 0 {
-        return Vec::new();
-    }
-    let mut pieces = Vec::new();
-    for raw in text.split('\n') {
-        let wrapped = wrap_preserve(raw, width);
-        if wrapped.is_empty() {
-            pieces.push(String::new());
-        } else {
-            pieces.extend(wrapped);
-        }
-    }
-    tail_strings(pieces, max_rows)
-}
-
-fn tail_lines(mut lines: Vec<Line<'static>>, max_rows: usize) -> Vec<Line<'static>> {
-    if lines.len() > max_rows {
-        lines.drain(0..lines.len() - max_rows);
-    }
-    lines
-}
-
-fn tail_strings(mut lines: Vec<String>, max_rows: usize) -> Vec<String> {
-    if lines.len() > max_rows {
-        lines.drain(0..lines.len() - max_rows);
-    }
-    lines
+    input.paste_char_count > width.max(80) && input.cursor_byte == input.buffer.len()
 }
 
 fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
@@ -3834,20 +3795,6 @@ fn wrap_preserve(text: &str, width: usize) -> Vec<String> {
         lines.push(current);
     }
     lines
-}
-
-fn sanitize_display_text(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '\t' => out.push_str("    "),
-            '\r' => out.push('␍'),
-            '\u{1b}' => out.push('␛'),
-            ch if ch.is_control() => out.push('�'),
-            ch => out.push(ch),
-        }
-    }
-    out
 }
 
 fn truncate(text: &str, width: usize) -> String {
@@ -4292,11 +4239,44 @@ mod tests {
     }
 
     #[test]
+    fn draft_window_follows_the_cursor_and_preserves_pasted_text() {
+        let mut input = InputState::default();
+        let text = format!("first\n{}last", "12345678\n".repeat(120));
+        input.append_text(&text, true);
+        let (lines, cursor) = input_lines(&input, 24, 2);
+        assert!(lines[0].to_string().contains("Pasted"));
+        assert_eq!(lines[1].to_string(), "last");
+        assert_eq!(cursor, (1, 4));
+        input.move_cursor_home();
+        let (lines, cursor) = input_lines(&input, 24, 8);
+        assert_eq!(lines.len(), 8);
+        assert_eq!(lines[0].to_string(), "first");
+        assert_eq!(cursor, (0, 0));
+        input.move_cursor_vertical(50, 24);
+        input.append_text("x", false);
+        let (lines, cursor) = input_lines(&input, 24, 3);
+        assert_eq!(lines[cursor.0].to_string(), "x12345678");
+        assert_eq!(cursor.1, 1);
+        input.backspace();
+        assert_eq!(input.buffer, text);
+    }
+
+    #[test]
+    fn viewport_and_paint_agree_on_display_cells_and_controls() {
+        let mut input = InputState::default();
+        input.set_buffer("a\t👩‍💻b\u{1b}");
+        let (lines, cursor) = input_lines(&input, 7, 3);
+        assert_eq!(lines[0].to_string(), "a    👩‍💻");
+        assert_eq!(lines[1].to_string(), "b␛");
+        assert_eq!(cursor, (1, 2));
+    }
+
+    #[test]
     fn ratatui_input_collapses_large_paste_marker() {
         let mut input = InputState::default();
         input.append_text(&"x".repeat(240), true);
 
-        let lines = input_lines(&input, 40, 4);
+        let (lines, _) = input_lines(&input, 40, 4);
         let rendered = lines
             .iter()
             .flat_map(|line| line.spans.iter().map(|span| span.content.as_ref()))
@@ -4318,7 +4298,7 @@ second line
             false,
         );
 
-        let lines = input_lines(&input, 40, 8);
+        let (lines, _) = input_lines(&input, 40, 8);
         let rendered = lines
             .iter()
             .map(|line| {
@@ -4343,7 +4323,7 @@ four",
             false,
         );
 
-        let rendered = input_lines(&input, 20, 3);
+        let (rendered, (row, col)) = input_lines(&input, 20, 3);
         let rendered_text = rendered
             .iter()
             .map(|line| {
@@ -4353,7 +4333,6 @@ four",
                     .collect::<String>()
             })
             .collect::<Vec<_>>();
-        let (row, col) = input.visible_visual_cursor_position(20, 3);
 
         assert_eq!(rendered_text, vec!["two", "three", "four"]);
         assert_eq!((row, col), (2, 4));
