@@ -9,14 +9,19 @@
     "build": "tauri build",
     "check": "tsc --noEmit",
     "web:build": "vite build",
-    "web:dev": "vite --host 127.0.0.1 --port 1420"
+    "web:dev": "vite --host 127.0.0.1 --port 1420",
+    "test": "node --test tests/*.test.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.0.0"
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/manrope": "^5.3.2",
+    "@tauri-apps/api": "^2.0.0",
+    "lucide": "^1.91.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
     "autoprefixer": "^10.5.0",
+    "playwright": "^1.66.0",
     "postcss": "^8.5.15",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.6.0",

@@ -1,5 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
+import '@fontsource-variable/manrope/index.css';
+import '@fontsource-variable/jetbrains-mono/index.css';
 import './styles.css';
+import './workspace.css';
+import { icon, navigation, starters } from './navigation';
 import { APPROVAL_REFRESH_THROTTLE_MS, CHAT_DRAFT_STORAGE_KEY, CHAT_FAILED_OUTBOX_LIMIT, CHAT_FAILED_OUTBOX_STORAGE_KEY, CHAT_RENDER_MESSAGE_LIMIT, CHAT_SCROLL_STICKY_THRESHOLD_PX, DESKTOP_ERROR_VISIBLE_CHARS, DESKTOP_ERROR_WORK_CHARS, EXPLORER_INITIAL_VISIBLE_ENTRIES, EXPLORER_VISIBLE_INCREMENT, GLOBAL_LAYOUT_STORAGE_KEY, LAYOUT_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, WORK_RENDER_EVENT_LIMIT } from './config';
 import { cssEscape, escapeHtml } from './html';
 import { renderMessage } from './markdown';
@@ -24,6 +28,8 @@ let forceChatScrollToBottom = false;
 let approvalRefreshInFlight = false;
 let lastApprovalRefreshAt = 0;
 let renderScheduled = false;
+let canvasMode = localStorage.getItem('vegvisir.desktop.view') === 'canvas';
+let hideRail = false;
 let streamingRenderScheduled = false;
 let lastStatusRefreshAt = 0;
 let canvasInteractionFrame = 0;
@@ -475,6 +481,13 @@ async function send(method: string, params: Record<string, unknown> = {}, prefix
   }
 }
 
+function requestUpdate(method: string, params: Record<string, unknown> = {}, prefix = method): void {
+  void send(method, params, prefix).catch(error => {
+    setError(error);
+    requestRender();
+  });
+}
+
 async function startBridge(): Promise<void> {
   clearError();
   saveSettings();
@@ -573,6 +586,7 @@ async function refreshStatus(): Promise<void> {
 async function refreshEverything(): Promise<void> {
   if (!state.bridgeRunning) return;
   await refreshSessionIndependentState();
+  visiblePanelIds().forEach(refreshPanelData);
 }
 
 async function refreshSessionIndependentState(): Promise<void> {
@@ -588,8 +602,9 @@ async function refreshSessionIndependentState(): Promise<void> {
 async function pollBridge(): Promise<void> {
   if (canvasInteraction) return;
   if (!state.bridgeRunning) {
+    const lastError = state.error;
     await refreshStatus();
-    if (state.autoStartAttempted) requestRender();
+    if (state.bridgeRunning || state.error !== lastError) requestRender();
     return;
   }
   try {
@@ -603,6 +618,7 @@ async function pollBridge(): Promise<void> {
     if (now - lastStatusRefreshAt >= BRIDGE_STATUS_REFRESH_MS) {
       lastStatusRefreshAt = now;
       await refreshStatus();
+      if (!state.bridgeRunning) shouldRender = true;
     }
     if (shouldRender && !canvasInteraction) requestRender();
   } catch (error) {
@@ -678,8 +694,8 @@ function handleEvent(event: BridgeEvent): boolean {
       state.busy = false;
       if (state.pendingAssistant.trim()) state.messages.push({ role: 'assistant', content: state.pendingAssistant });
       state.pendingAssistant = '';
-      void send('session.messages', {}, 'messages');
-      void send('session.status', {}, 'status');
+      requestUpdate('session.messages', {}, 'messages');
+      requestUpdate('session.status', {}, 'status');
       break;
     case 'turn.failed':
       state.busy = false;
@@ -761,9 +777,13 @@ function handleEvent(event: BridgeEvent): boolean {
         content: `${event.payload?.command ?? 'command'}\n\n${event.payload?.output ?? ''}`.trim(),
       });
       state.pendingAssistant = '';
-      void send('session.status', {}, 'status');
+      requestUpdate('session.status', {}, 'status');
       break;
     case 'provider.selected':
+      if (hasVisiblePanel('providers')) requestUpdate('models.list');
+      state.session = event.payload?.session ?? state.session;
+      void refreshSessionIndependentState();
+      break;
     case 'model.selected':
     case 'agent.selected':
     case 'effort.updated':
@@ -893,9 +913,10 @@ async function loadSession(id: string): Promise<void> {
 
 function setPanel(panel: string): void {
   if (!isPanelId(panel)) return;
+  if (canvasMode) return addOrFocusModule(panel);
   state.activePanel = panel;
+  render();
   refreshPanelData(panel);
-  addOrFocusModule(panel);
 }
 
 async function approve(id: string, method: string): Promise<void> {
@@ -1193,12 +1214,17 @@ function render(): void {
   const chatScrollSnapshot = captureChatScrollSnapshot();
   const canvasScrollSnapshot = captureCanvasScrollSnapshot();
   refreshLayoutStorageScope();
+  const focused = document.activeElement;
+  const field = focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement ? focused : null;
+  const previousSettings = app.querySelector<HTMLFormElement>('#settings-form[data-edited]');
+  const railScroll = app.querySelector('nav')?.scrollTop ?? 0;
+  const page = app.querySelector<HTMLElement>('.page');
   app.innerHTML = `
-    <div class="grid h-screen grid-cols-[18rem_minmax(0,1fr)] overflow-hidden bg-vv-bg bg-vv-radial text-vv-text selection:bg-vv-cyan/25 max-[980px]:grid-cols-1">
-      ${renderLeftRail()}
-      <main class="grid min-h-0 min-w-0 grid-rows-[3.75rem_minmax(0,1fr)_1.75rem] overflow-hidden border-l border-vv-line bg-vv-bg2/74 max-[980px]:border-l-0">
+    <div class="workspace ${hideRail ? 'compact' : ''}">
+      ${hideRail ? '' : navigation(state.activePanel, state.approvals.length)}
+      <main>
         ${renderTopBar()}
-        <section class="flex min-h-0 flex-col overflow-hidden bg-vv-grid [background-size:42px_42px]">
+        <section class="flex min-h-0 flex-col overflow-hidden">
           ${state.error ? renderError() : ''}
           ${renderApprovalToast()}
           ${renderPanel()}
@@ -1207,6 +1233,18 @@ function render(): void {
       </main>
     </div>
   `;
+  // Native inputs retain pending edits while events and bridge status arrive.
+  if (previousSettings) app.querySelector('#settings-form')?.replaceWith(previousSettings);
+  app.querySelector('nav')?.scrollTo(0, railScroll);
+  if (page?.dataset.panelRoot === state.activePanel) app.querySelector('.page')?.scrollTo(0, page.scrollTop);
+  if (field && (field.id || field.name)) {
+    const selector = field.id ? '#' + cssEscape(field.id) : '[name="' + cssEscape(field.name) + '"]';
+    const next = app.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (field.selectionStart !== null) next.setSelectionRange(field.selectionStart, field.selectionEnd);
+    }
+  }
   restoreChatScroll(chatScrollSnapshot);
   restoreCanvasScroll(canvasScrollSnapshot);
   const elapsedMs = Math.round(performance.now() - renderStartedAt);
@@ -1243,6 +1281,7 @@ function updatePendingAssistantDom(): boolean {
 }
 
 function visiblePanelIds(): Set<PanelId> {
+  if (!canvasMode) return new Set([state.activePanel]);
   return new Set(currentLayout().modules
     .filter((module) => !module.collapsed)
     .map((module) => module.panelId));
@@ -1252,78 +1291,29 @@ function hasVisiblePanel(panelId: PanelId): boolean {
   return state.activePanel === panelId || visiblePanelIds().has(panelId);
 }
 
-function renderLeftRail(): string {
-  return `
-    <aside class="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_auto] bg-vv-rail/95 px-3.5 py-3.5 shadow-[inset_-1px_0_0_rgba(255,255,255,0.06)] max-[980px]:hidden">
-      <div>
-        <div class="mb-4 flex items-center gap-2.5">
-          <div class="grid h-8 w-8 place-items-center rounded-xl border border-vv-line bg-white/[0.045] text-sm font-black text-vv-cyan">V</div>
-          <div class="text-base font-black tracking-tight">Vegvisir <span class="text-vv-muted">Desktop</span></div>
-          <span class="rounded-full border border-vv-line px-1.5 py-0.5 text-[0.56rem] font-bold uppercase tracking-[0.24em] text-vv-muted">alpha</span>
-        </div>
-        <div class="mb-3 flex items-center justify-between text-xs">
-          <div class="flex items-center gap-2 font-bold"><span class="grid h-5 w-5 place-items-center rounded-md bg-white text-vv-bg text-[0.65rem]">V</span>${escapeHtml(projectName())}</div>
-          <span class="text-vv-muted">⌄</span>
-        </div>
-      </div>
-      <div class="vv-scrollbar min-h-0 space-y-0.5 overflow-auto pr-1">
-        ${panels.map(renderPanelButton).join('')}
-      </div>
-      <div class="space-y-2 pt-2">
-        <button id="start-stop" class="vv-action w-full ${state.bridgeRunning ? '' : 'vv-action-primary'}">${state.bridgeRunning ? 'Stop bridge' : 'Start bridge'}</button>
-        <button class="vv-action w-full border-dashed text-vv-muted" data-panel="settings">+ Configure workspace</button>
-      </div>
-    </aside>
-  `;
-}
-
-function renderPanelButton(panel: { id: PanelId; label: string; icon: string; hint: string }): string {
-  const badge = panel.id === 'approvals' && state.approvals.length ? `<span class="ml-auto rounded-full bg-vv-pink px-2 py-0.5 text-xs font-bold text-white">${state.approvals.length}</span>` : '';
-  const active = state.activePanel === panel.id ? 'vv-rail-button-active' : '';
-  return `
-    <button class="vv-rail-button ${active}" data-panel="${panel.id}">
-      <span class="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-vv-line bg-white/[0.035] text-vv-cyan">${panel.icon}</span>
-      <span class="min-w-0"><span class="block font-semibold text-current">${escapeHtml(panel.label)}</span><span class="block truncate text-xs text-vv-dim">${escapeHtml(panel.hint)}</span></span>
-      ${badge}
-    </button>
-  `;
-}
-
 function renderTopBar(): string {
-  return `
-    <header class="flex min-w-0 items-center justify-between gap-3 border-b border-vv-line bg-black/20 px-5 backdrop-blur-xl">
-      <div class="min-w-0">
-        <div class="flex items-center gap-3">
-          <h1 class="truncate text-[1.04rem] font-black tracking-tight">${escapeHtml(activeTitle())}</h1>
-          <span class="rounded-md border border-vv-line bg-white/[0.045] px-2 py-0.5 font-mono text-[0.7rem] text-vv-muted">${escapeHtml(projectName())}</span>
-          ${renderModelWorkingPill()}
-        </div>
-        <div class="mt-0.5 flex min-w-0 items-center gap-2 text-[0.7rem] text-vv-muted">
-          <span>${escapeHtml(state.settings.provider || state.session?.provider || 'default provider')}</span>
-          <span>•</span><span>${escapeHtml(state.settings.model || state.session?.model || 'default model')}</span>
-          <span>•</span><span>${state.events.length} events</span>
-        </div>
-      </div>
-      <div class="flex shrink-0 items-center gap-1.5">
-        <button class="vv-action" data-panel="sessions">Sessions</button>
-        <button class="vv-action" id="refresh-all">Refresh</button>
-        <button class="vv-action" id="restart-bridge" ${state.bridgeStopping ? 'disabled' : ''}>${state.bridgeStopping ? 'Restarting…' : 'Restart bridge'}</button>
-        <button class="vv-action" data-panel="approvals">Approvals</button>
-        <button class="vv-action vv-action-primary" data-panel="diff">Open diff</button>
-        <div class="vv-pill ${state.bridgeRunning ? 'text-vv-green' : 'text-vv-red'}"><span class="h-2 w-2 rounded-full ${state.bridgeRunning ? 'bg-vv-green' : 'bg-vv-red'}"></span>${state.bridgeRunning ? `Bridge online${state.bridgePid ? ` · ${state.bridgePid}` : ''}` : 'Bridge offline'}</div>
-      </div>
-    </header>
-  `;
+  const online = state.bridgeRunning;
+  const label = online ? 'Stop bridge' : 'Start bridge';
+  return `<header class="toolbar">
+    <button id="toggle-rail" title="Toggle sidebar" aria-label="Toggle sidebar" aria-expanded="${!hideRail}">${icon('sidebar')}</button>
+    <button class="project" data-panel="explorer" title="Browse workspace">${icon('folder')}<span>${escapeHtml(projectName())}</span></button>
+    <span class="slash">/</span><h1>${canvasMode ? 'Canvas' : panelDefinition(state.activePanel).label}</h1>
+    <div class="actions">
+      <button id="toggle-canvas" aria-pressed="${canvasMode}" title="Switch between focused panels and saved canvas layouts">${icon('canvas')}${canvasMode ? 'Focus' : 'Canvas'}</button>
+      <button id="refresh-all" title="Refresh" aria-label="Refresh" ${online ? '' : 'disabled'}>${icon('refresh')}</button>
+      <button id="restart-bridge" aria-label="Restart bridge" title="Restart bridge" ${state.bridgeStopping ? 'disabled' : ''}>${icon('restart')}</button>
+      <button id="start-stop" title="${label}" aria-label="${label}" ${state.bridgeStopping ? 'disabled' : ''}>${icon(online ? 'power' : 'start')}${online ? 'Stop' : 'Start'}</button>
+    </div>
+  </header>`;
 }
 
 function renderFooterRail(): string {
-  return `
-    <footer class="flex items-center justify-between border-t border-vv-line bg-black/20 px-5 font-mono text-[0.66rem] text-vv-muted">
-      <span>${state.bridgeRunning ? 'Local bridge active' : 'Local bridge offline'}</span>
-      <span>${escapeHtml(state.settings.workspace || 'workspace defaults to home/current dir')}</span>
-      <span class="inline-flex items-center gap-1.5 ${isApprovalPaused() ? 'text-vv-amber' : state.busy ? 'text-vv-cyan' : ''}">${state.busy || isApprovalPaused() ? '<span class="vv-mini-spinner" aria-hidden="true"></span>' : ''}${state.busy || isApprovalPaused() ? modelWorkingLabel().toLowerCase() : 'ready'} · main</span>
-    </footer>
-  `;
+  return `<footer class="statusbar">
+    <span class="connection ${state.bridgeRunning ? 'online' : ''}" title="Bridge PID ${state.bridgePid ?? '—'}">Bridge ${state.bridgeRunning ? 'online' : 'offline'}</span>
+    <span class="path">${escapeHtml(state.session?.workspace || state.settings.workspace || 'Local workspace')}</span>
+    <button data-panel="work">${icon('work')}${state.busy || isApprovalPaused() ? modelWorkingLabel() : state.events.length + ' events'}</button>
+    <button data-panel="approvals">${icon('approvals')}${state.approvals.length} pending</button>
+  </footer>`;
 }
 
 function renderError(): string {
@@ -1391,11 +1381,11 @@ function renderApprovalToast(): string {
 }
 
 function renderPanel(): string {
-  return renderCanvas();
-}
-
-function renderNonChatPanel(): string {
-  return renderModuleContent(state.activePanel);
+  if (canvasMode) return renderCanvas();
+  if (state.activePanel === 'chat') return renderChat();
+  return `<section class="page vv-scrollbar" data-panel-root="${state.activePanel}">
+    ${renderModuleContent(state.activePanel)}
+  </section>`;
 }
 
 function renderCanvas(): string {
@@ -1567,7 +1557,8 @@ function renderChat(): string {
           ${renderModelWorkingIndicator()}
         </div>
       </div>
-      <div id="chat-composer-surface" class="max-h-[13rem] min-h-0 overflow-hidden border-t border-vv-line bg-vv-bg2/70 px-5 py-3 backdrop-blur-xl">
+      <div id="chat-composer-surface" class="vv-scrollbar">
+        ${canvasMode ? '' : renderFailedOutboxRecovery()}
         ${renderComposer()}
       </div>
     </div>
@@ -1579,46 +1570,35 @@ function renderPendingAssistantMessage(): string {
 }
 
 function renderEmptyTranscript(): string {
-  return `
-    <div class="pt-8 text-center text-vv-muted">
-      <div class="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-3xl border border-vv-line bg-white/[0.035] text-2xl text-vv-cyan shadow-glow">V</div>
-      <h2 class="text-xl font-black text-vv-text">Vegvisir bridge workbench</h2>
-      <p class="mx-auto mt-2 max-w-2xl text-sm leading-6">The desktop app auto-starts the same harness bridge used by the TUI. Ask it to inspect, patch, test, document, route skills, or run slash commands. Same beast. Better glass box.</p>
-    </div>
-  `;
+  return `<div class="welcome">
+    <div class="landscape" aria-hidden="true"></div>
+    <h2>What are we working on?</h2>
+    <div class="starters">${starters.map(([glyph, title, prompt], index) =>
+      `<button data-starter="${index}" title="${escapeHtml(prompt)}">${icon(glyph)}${title}${icon('diagonal')}</button>`).join('')}</div>
+  </div>`;
 }
 
 function renderComposer(): string {
-  const approvalPaused = isApprovalPaused();
-  const canSend = canSendChatTurn();
-  const placeholder = approvalPaused
-    ? 'Approval required before the next chat turn can be sent.'
-    : 'Ask Vegvisir anything, or type /sessions, /load <id>, /tools, /diff...';
-  const readyPill = approvalPaused
-    ? `<span class="vv-pill text-vv-amber">Paused · ${pendingApprovalCount()} approval${pendingApprovalCount() === 1 ? '' : 's'}</span>`
-    : '<span class="vv-pill">Ready</span>';
-  return `
-    <div class="mx-auto w-full max-w-4xl">
-      <div class="rounded-[1.15rem] border border-vv-line2 bg-vv-panel/90 p-2.5 shadow-[0_18px_56px_rgba(0,0,0,0.30)]">
-        <textarea id="turn-input" class="vv-focus vv-scrollbar h-16 max-h-16 min-h-16 w-full resize-none rounded-xl border border-transparent bg-transparent px-2.5 py-1.5 text-[0.92rem] leading-6 text-vv-text placeholder:text-vv-dim" placeholder="${escapeHtml(placeholder)}" ${state.bridgeRunning && !approvalPaused ? '' : 'disabled'}>${escapeHtml(state.chatDraft)}</textarea>
-        <div class="mt-1.5 flex items-center justify-between gap-2 border-t border-vv-line pt-2">
-          <div class="flex min-w-0 items-center gap-1.5 overflow-hidden text-xs text-vv-muted">
-            <span class="vv-pill">${escapeHtml(state.settings.model || 'model default')}</span>
-            ${state.busy || approvalPaused ? renderModelWorkingPill() : readyPill}
-            <span class="vv-pill">Chat + slash commands</span>
-            <span class="vv-pill">${startupDangerousBypassRequested() || runtimeDangerousBypassEnabled() ? 'Bypass startup' : 'Policy gated'}</span>
-          </div>
-          <button id="send-turn" class="vv-focus grid h-9 w-9 shrink-0 place-items-center rounded-full ${state.busy || approvalPaused ? 'bg-vv-red' : 'bg-vv-pink'} text-lg font-black text-white shadow-[0_0_28px_rgba(255,46,126,0.28)]" ${canSend ? '' : 'disabled'}>${state.busy || approvalPaused ? '■' : '➤'}</button>
-        </div>
-      </div>
-      <div class="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-vv-muted">
-        <span>${approvalPaused ? 'Approve or deny the pending risk gate before sending another turn. This prevents approval pile-ups.' : 'Slash commands run from this same input. Press <kbd class="rounded border border-vv-line px-1 text-vv-dim">Enter</kbd> to send, <kbd class="rounded border border-vv-line px-1 text-vv-dim">Shift+Enter</kbd> for newline.'}</span>
-        <button class="vv-action" data-panel="${approvalPaused ? 'approvals' : 'sessions'}" ${state.bridgeRunning ? '' : 'disabled'}>${approvalPaused ? 'Open approvals' : 'Load session'}</button>
+  const paused = isApprovalPaused();
+  const bypass = startupDangerousBypassRequested() || runtimeDangerousBypassEnabled();
+  const model = state.session?.model || state.settings.model || 'Default model';
+  const provider = state.session?.provider || state.settings.provider;
+  return `<div class="compose">
+    <div class="editor">
+      <textarea id="turn-input" rows="2" aria-label="Message Vegvisir" placeholder="${paused ? 'Review the pending approval to continue.' : 'Ask Vegvisir to do something, or type / for commands…'}" ${paused ? 'disabled' : ''}>${escapeHtml(state.chatDraft)}</textarea>
+      <div class="controls">
+        <button data-panel="providers" title="Select provider, model or agent">${icon('providers')}<span>${escapeHtml(provider ? provider + ' / ' + model : model)}</span>${icon('down')}</button>
+        <button data-panel="commands" title="Slash commands" aria-label="Slash commands">${icon('commands')}</button>
+        <button data-panel="runtime" class="${bypass ? 'text-vv-red' : ''}">${icon('approvals')}${bypass ? 'Bypass' : 'Policy gated'}</button>
+        ${paused ? '<button data-panel="approvals" class="text-vv-amber">Review</button>' : ''}
+        <button id="send-turn" title="Send message" aria-label="Send message" ${canSendChatTurn() ? '' : 'disabled'}>${icon('up')}</button>
       </div>
     </div>
-  `;
+    <div class="tips">${!state.bridgeRunning ? 'Start the bridge to send your draft' : paused ? 'Approval required' : 'Enter to send · Shift + Enter for a new line'}
+      <button data-panel="sessions">${icon('sessions')}Load session</button>
+    </div>
+  </div>`;
 }
-
 
 function renderFailedOutboxRecovery(): string {
   if (!state.failedOutbox.length) return '';
@@ -1775,10 +1755,9 @@ function renderSelectorCards(title: string, items: any[], kind: 'provider' | 'mo
   const currentProvider = state.session?.provider ?? state.session?.current_provider;
   const currentModel = state.session?.model ?? state.session?.current_model;
   const activeAgent = state.session?.agent ?? state.session?.active_agent;
-  const visible = items.slice(0, 24);
-  const cards = visible.map((item) => {
+  const cards = items.map((item) => {
     const id = String(item.name ?? item.id ?? item.model ?? item.provider ?? 'unknown');
-    const label = String(item.display_name ?? item.displayName ?? item.display_name ?? item.name ?? item.id ?? id);
+    const label = String(item.display_name ?? item.displayName ?? item.name ?? item.id ?? id);
     const meta = kind === 'model'
       ? `${item.provider ?? item.modelProvider ?? ''}${item.contextWindow || item.context_window ? ` · ${item.contextWindow ?? item.context_window} ctx` : ''}`
       : kind === 'provider'
@@ -2274,7 +2253,7 @@ function renderSettings(): string {
       ${field('agent', 'Agent', state.settings.agent ?? '')}
       <label class="flex items-center gap-3 text-sm text-vv-muted"><input type="checkbox" name="autoStart" ${state.settings.autoStart === false ? '' : 'checked'} /> Auto-start bridge when the desktop app opens</label>
       <label class="flex items-center gap-3 text-sm text-vv-muted"><input type="checkbox" name="dangerousBypass" ${startupDangerousBypassRequested() ? 'checked' : ''} /> Dangerous bypass at startup</label>
-      <p class="text-xs leading-5 text-vv-muted">Leave Vegvisir binary blank for automatic resolution. Desktop checks <code class="text-vv-cyan">VEGVISIR_BINARY</code>, installed <code class="text-vv-cyan">vegvisir</code>/<code class="text-vv-cyan">vegvisir-rust</code>, packaged resource paths, and source-checkout <code class="text-vv-cyan">target/debug/vegvisir-rust</code>. Packaged AppImages may not inherit your shell PATH; if bridge start fails, set an absolute path such as <code class="text-vv-cyan">/home/malice/.local/bin/vegvisir</code>.</p>
+      <p class="text-xs leading-5 text-vv-muted">Leave Vegvisir binary blank for automatic resolution. Desktop checks <code class="text-vv-cyan">VEGVISIR_BINARY</code>, installed <code class="text-vv-cyan">vegvisir</code>/<code class="text-vv-cyan">vegvisir-rust</code>, packaged resource paths, and source-checkout <code class="text-vv-cyan">target/debug/vegvisir-rust</code>. Packaged AppImages may not inherit your shell PATH; if bridge start fails, set an absolute path such as <code class="text-vv-cyan">/usr/local/bin/vegvisir</code>.</p>
       <p class="text-xs leading-5 text-vv-muted">Desktop does not bypass Vegvisir. It spawns <code class="text-vv-cyan">vegvisir app-server</code> so providers, HBSE, CMS, tools, approvals, and policy remain owned by the harness.</p>
       <div class="flex flex-wrap gap-2"><button class="vv-action vv-action-primary w-fit" type="submit">Save settings</button><button class="vv-action w-fit" type="button" data-module-add="explorer">Open Explorer</button></div>
     </form>
@@ -2442,24 +2421,31 @@ function resetLayoutTab(): void {
 }
 
 function refreshPanelData(panel: PanelId): void {
-  if (panel === 'explorer') return;
-  if (panel === 'sessions') void refreshSessions();
-  if (panel === 'diff') void send('diff.current', {}, 'diff');
-  if (panel === 'memory') void send('memory.status', {}, 'memory');
-  if (panel === 'system') void send('system.prompt', {}, 'system');
-  if (panel === 'commands') void send('commands.list', {}, 'commands');
-  if (panel === 'capabilities') void send('bridge.capabilities', {}, 'capabilities');
-  if (panel === 'runtime') void send('runtime.status', {}, 'runtime');
-  if (panel === 'openai') void send('openai.compat.info', {}, 'openai');
-  if (panel === 'skills') void send('skills.status', {}, 'skills');
+  if (!state.bridgeRunning || panel === 'explorer') return;
+  if (panel === 'tools') requestUpdate('tools.list');
+  if (panel === 'approvals') requestUpdate('approvals.list');
+  if (panel === 'providers') {
+    requestUpdate('providers.list');
+    requestUpdate('models.list');
+    requestUpdate('agents.list');
+  }
+  if (panel === 'sessions') requestUpdate('session.list', {}, 'sessions');
+  if (panel === 'diff') requestUpdate('diff.current', {}, 'diff');
+  if (panel === 'memory') requestUpdate('memory.status', {}, 'memory');
+  if (panel === 'system') requestUpdate('system.prompt', {}, 'system');
+  if (panel === 'commands') requestUpdate('commands.list', {}, 'commands');
+  if (panel === 'capabilities') requestUpdate('bridge.capabilities', {}, 'capabilities');
+  if (panel === 'runtime') requestUpdate('runtime.status', {}, 'runtime');
+  if (panel === 'openai') requestUpdate('openai.compat.info', {}, 'openai');
+  if (panel === 'skills') requestUpdate('skills.status', {}, 'skills');
   if (panel === 'integrations') {
-    void send('mcp.status', {}, 'mcp');
-    void send('hbse.status', {}, 'hbse');
-    void send('subagents.list', {}, 'subagents');
+    requestUpdate('mcp.status', {}, 'mcp');
+    requestUpdate('hbse.status', {}, 'hbse');
+    requestUpdate('subagents.list', {}, 'subagents');
   }
   if (panel === 'evidence') {
-    void send('runs.list', {}, 'runs');
-    void send('trace.list', {}, 'trace');
+    requestUpdate('runs.list', {}, 'runs');
+    requestUpdate('trace.list', {}, 'trace');
   }
 }
 
@@ -2577,6 +2563,28 @@ function handleDelegatedClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   if (!target) return;
 
+  if (target.closest('#toggle-rail')) {
+    hideRail = !hideRail;
+    return render();
+  }
+  if (target.closest('#toggle-canvas')) {
+    canvasMode = !canvasMode;
+    localStorage.setItem('vegvisir.desktop.view', canvasMode ? 'canvas' : 'focus');
+    render();
+    visiblePanelIds().forEach(refreshPanelData);
+    return;
+  }
+  const starter = target.closest<HTMLElement>('[data-starter]');
+  if (starter) {
+    const prompt = starters[Number(starter.dataset.starter)]?.[2];
+    const input = app.querySelector<HTMLTextAreaElement>('#turn-input');
+    if (prompt && input && !input.disabled) {
+      input.setRangeText(prompt, input.selectionStart, input.selectionEnd, 'end');
+      saveChatDraft(input.value);
+      input.focus();
+    }
+    return;
+  }
   const startStop = target.closest<HTMLElement>('#start-stop');
   if (startStop) {
     event.preventDefault();
@@ -2636,7 +2644,7 @@ function handleDelegatedClick(event: MouseEvent): void {
   if (addModuleButton) {
     event.preventDefault();
     const panelId = addModuleButton.dataset.moduleAdd;
-    if (isPanelId(panelId)) addModule(panelId);
+    if (isPanelId(panelId)) canvasMode ? addModule(panelId) : setPanel(panelId);
     return;
   }
 
@@ -2672,7 +2680,7 @@ function handleDelegatedClick(event: MouseEvent): void {
   if (openFullModuleButton) {
     event.preventDefault();
     const panelId = openFullModuleButton.dataset.moduleOpenFull;
-    if (isPanelId(panelId)) addOrFocusModule(panelId);
+    if (isPanelId(panelId)) setPanel(panelId);
     return;
   }
 
@@ -2768,7 +2776,7 @@ function handleDelegatedClick(event: MouseEvent): void {
 
   if (target.closest('#refresh-system')) {
     event.preventDefault();
-    void send('system.prompt', {}, 'system');
+    requestUpdate('system.prompt', {}, 'system');
     return;
   }
 
@@ -2843,6 +2851,8 @@ function handleDelegatedClick(event: MouseEvent): void {
 function handleDelegatedInput(event: Event): void {
   const target = event.target as HTMLElement | null;
   if (!target) return;
+  const settings = target.closest<HTMLElement>('#settings-form');
+  if (settings) settings.dataset.edited = 'true';
   if (target.matches('#turn-input')) {
     saveChatDraft((target as HTMLTextAreaElement).value);
     return;
@@ -2880,7 +2890,7 @@ function handleDelegatedKeydown(event: KeyboardEvent): void {
     return;
   }
 
-  if (target.matches('#turn-input') && event.key === 'Enter' && !event.shiftKey) {
+  if (target.matches('#turn-input') && event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
     event.preventDefault();
     void sendTurn();
   }
@@ -2890,6 +2900,7 @@ function handleDelegatedSubmit(event: SubmitEvent): void {
   const target = event.target as HTMLElement | null;
   if (!target?.matches('#settings-form')) return;
   event.preventDefault();
+  delete target.dataset.edited;
   const form = new FormData(target as HTMLFormElement);
   state.settings = {
     vegvisirBinary: String(form.get('vegvisirBinary') ?? '').trim(),
@@ -2954,4 +2965,13 @@ window.addEventListener('pointerup', () => finishCanvasInteraction());
 window.addEventListener('pointercancel', () => finishCanvasInteraction());
 
 void bootstrap();
-setInterval(() => void pollBridge(), 350);
+// Serialize IPC requests even if a native poll is delayed.
+async function schedulePoll(): Promise<void> {
+  try {
+    await pollBridge();
+  } finally {
+    const delay = !state.bridgeRunning ? BRIDGE_STATUS_REFRESH_MS : state.busy ? 85 : 350;
+    window.setTimeout(schedulePoll, delay);
+  }
+}
+window.setTimeout(schedulePoll, 350);

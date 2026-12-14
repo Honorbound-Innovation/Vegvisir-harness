@@ -5,22 +5,22 @@ export default {
     extend: {
       colors: {
         vv: {
-          bg: '#0B0F19',
-          bg2: '#080B10',
-          rail: '#12161D',
-          panel: '#151922',
-          panel2: '#10151F',
+          bg: '#101517',
+          bg2: '#101517',
+          rail: '#141b1d',
+          panel: '#192123',
+          panel2: '#1f282a',
           line: 'rgba(255,255,255,0.095)',
           line2: 'rgba(255,255,255,0.16)',
           text: '#ECEFF4',
-          muted: '#878D98',
-          dim: '#555B66',
-          cyan: '#75D7FF',
-          cyan2: '#2EAADC',
+          muted: '#a4b4b6',
+          dim: '#88999b',
+          cyan: '#86dfc4',
+          cyan2: '#409b89',
           green: '#5EE0B5',
           amber: '#F0B45B',
           red: '#FF4F6D',
-          pink: '#FF2E7E',
+          pink: '#d6675a',
         },
       },
       boxShadow: {
@@ -28,8 +28,8 @@ export default {
         danger: '0 0 0 1px rgba(255,79,109,0.35), 0 0 34px rgba(255,79,109,0.10)',
       },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        mono: ['JetBrains Mono', 'SFMono-Regular', 'ui-monospace', 'monospace'],
+        sans: ['Manrope Variable', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        mono: ['JetBrains Mono Variable', 'SFMono-Regular', 'ui-monospace', 'monospace'],
       },
       backgroundImage: {
         'vv-radial': 'radial-gradient(circle at 50% 0%, rgba(117,215,255,0.09), transparent 34rem)',

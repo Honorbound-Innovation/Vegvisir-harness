@@ -32,9 +32,9 @@ vegvisir app-server
 
 The GUI owns presentation and user interaction. The harness remains authoritative for providers, memory, secrets, tools, approvals, policy, MCP, skill execution, and workspace mutations.
 
-## Current Scaffold
+## Source layout
 
-The initial scaffold lives in:
+Desktop source lives in
 
 ```text
 components/desktop/
@@ -61,18 +61,25 @@ components/desktop/
 ```
 
 
-## Layout Direction
+## Desktop navigation
 
-The current visual pass uses TailwindCSS and a T3Code-inspired workbench layout provided by the user as a reference. The intent is not to clone that app, but to apply the same useful structure to Vegvisir:
+Focus opens Chat by default. The sidebar groups all 18 panels under Workspace, Agent, Operations and Settings. Select the folder in the toolbar to browse the workspace. The sidebar toggle gives the transcript the full window width.
 
-- left project/module rail for sessions and feature panels;
-- top title/action bar for current task, bridge state, and high-value actions;
-- central transcript/workbench with low-noise message cards;
-- translucent tool/event cards for operational evidence;
-- large bottom composer that accepts both natural-language turns and slash commands;
-- compact footer rail for local/workspace/status hints.
+The three shortcuts in an empty conversation insert editable text at the cursor. Press Enter to send and Shift+Enter to add a line. The active model opens Providers. The status bar links to the work log and pending approvals.
 
-The compass/stave design direction should remain practical: rails, panels, focus glow, and telemetry density are good; decorative radial controls that hurt transcript, diff, or log reading are not.
+Select Canvas to return to the movable, resizable modules, saved workspace layouts and layout tabs. Select Focus to work in one panel again. The chosen view persists between launches. Both views share drafts, failed sends, approvals and bridge state.
+
+The packaged app includes its fonts, SVG illustration and icons locally. Build the debug harness from the repository root with `cargo build --locked -p vegvisir-rust`. Then run the following in `components/desktop` to exercise the production web bundle against the demo app-server through a test IPC transport.
+
+```sh
+npm ci
+npm run check
+npm run web:build
+npx playwright install chromium
+npm test
+```
+
+Set `CHROMIUM_PATH` to use an existing Chromium installation. Set `VEGVISIR_UI_SCREENSHOT` to write a preview PNG.
 
 ## Runtime Behavior
 
@@ -145,7 +152,7 @@ The desktop app must preserve these Vegvisir feature areas.
 
 ## Initial UI Panels
 
-The first scaffold includes these panels:
+The workbench includes these panels.
 
 - **Chat** — transcript, assistant streaming buffer, and one composer that sends natural-language turns or slash commands typed with `/`.
 - **Sessions** — saved-session loader for the active workspace using structured `session.list` and `session.load` bridge methods.

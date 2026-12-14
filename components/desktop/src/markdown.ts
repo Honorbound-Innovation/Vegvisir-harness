@@ -57,13 +57,12 @@ export function renderMessage(message: Message): string {
   const isUser = role === 'user';
   const isCommand = role === 'command';
   const isTool = role.includes('tool') || role.includes('event');
-  const cardClass = isUser ? 'ml-auto max-w-3xl bg-white/[0.07]' : isCommand ? 'max-w-4xl border-vv-cyan/35 bg-vv-cyan/5' : isTool ? 'max-w-4xl border-vv-line bg-black/18 opacity-75' : 'max-w-4xl bg-white/[0.035]';
-  return `
-    <article class="vv-soft-panel ${cardClass}">
-      <header class="flex items-center gap-3 border-b border-vv-line px-4 py-2 text-[0.68rem] uppercase tracking-[0.22em] text-vv-muted"><span class="h-2 w-2 rounded-full ${isUser ? 'bg-vv-green' : isCommand ? 'bg-vv-cyan' : 'bg-vv-cyan'}"></span>${escapeHtml(role)}</header>
-      <div class="px-4 py-3">${renderMessageMarkdown(message.content ?? message.text ?? '')}</div>
-    </article>
-  `;
+  const kind = isUser ? 'user' : isTool || isCommand ? 'tool' : 'reply';
+  const label = isUser ? 'You' : role === 'assistant' ? 'Vegvisir' : role;
+  return `<article class="message ${kind}">
+    <header>${escapeHtml(label)}</header>
+    ${renderMessageMarkdown(message.content ?? message.text ?? '')}
+  </article>`;
 }
 
 function renderMessageMarkdown(markdown: string): string {
