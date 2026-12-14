@@ -51,8 +51,7 @@ impl TuiApplication {
             if thinking_trace_expiry.is_some_and(|expires_at| expires_at <= chrono::Utc::now()) {
                 self.redraw_requested = true;
             }
-            self.poll_stream_events();
-            self.poll_pending_send();
+            // turn_repair also polls the active stream and finalizes completed workers.
             self.turn_repair(false);
             self.expire_ephemeral_notice();
             self.poll_autonomy_controller();
@@ -122,7 +121,7 @@ impl TuiApplication {
     }
 
     pub(crate) fn drain_before_terminal_exit(&mut self) {
-        self.poll_stream_events();
+        self.drain_queued_stream();
         self.poll_pending_send();
         self.poll_background_jobs();
         self.poll_task_runner();

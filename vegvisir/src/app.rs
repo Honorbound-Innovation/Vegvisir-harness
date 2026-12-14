@@ -3451,6 +3451,51 @@ mod tests {
     }
 
     #[test]
+    fn completed_worker_preserves_tool_results_after_a_burst_of_deltas() -> anyhow::Result<()> {
+        for success in [true, false] {
+            let tmp = tempfile::tempdir()?;
+            let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;
+            let completed = app.session.clone();
+            let (tx, rx) = mpsc::sync_channel(1024);
+            app.pending_stream = Some(rx);
+            for _ in 0..1023 {
+                tx.send(StreamEvent::Delta("x".into()))?;
+            }
+            tx.send(StreamEvent::ToolEnd {
+                name: "read_file".into(),
+                ok: success,
+                summary: "last queued observation".into(),
+                detail: None,
+            })?;
+            drop(tx);
+            app.poll_stream_events();
+            assert_eq!(app.session.messages.last().unwrap().content.len(), 256);
+            let worker = std::thread::spawn(move || {
+                if success {
+                    Ok(completed)
+                } else {
+                    anyhow::bail!("test error")
+                }
+            });
+            while !worker.is_finished() {
+                std::thread::yield_now();
+            }
+            app.pending_send = Some(worker);
+            assert!(app.poll_pending_send());
+            assert!(app.pending_stream.is_none());
+            assert!(
+                app.session
+                    .messages
+                    .iter()
+                    .any(|message| message.role == "system"
+                        && message.content.contains("last queued observation")),
+                "lost the final tool event on success={success}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn failed_worker_final_drain_preserves_tool_failure_context() -> anyhow::Result<()> {
         let tmp = tempfile::tempdir()?;
         let mut app = TuiApplication::with_data_root(tmp.path(), tmp.path().join("home"))?;

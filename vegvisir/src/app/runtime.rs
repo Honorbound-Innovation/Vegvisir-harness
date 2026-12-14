@@ -305,14 +305,12 @@ impl TuiApplication {
             self.pending_send = Some(handle);
             return false;
         }
-        match handle.join() {
+        let outcome = handle.join();
+        // The worker has stopped producing events. Consume everything still
+        // queued before replacing the live session or clearing its receiver.
+        self.drain_queued_stream();
+        match outcome {
             Ok(Ok(mut session)) => {
-                // Drain any final streamed tool/activity events before replacing
-                // the live session. A worker can finish between the regular
-                // poll_stream_events() call and this join path; without this
-                // drain, final ToolEnd/error observations can be lost and the
-                // turn appears to stop without explaining what happened.
-                self.poll_stream_events();
                 self.merge_live_tool_messages(&mut session);
                 self.merge_live_reasoning_trace(&mut session);
                 self.restore_latest_visible_user_message(&mut session);
@@ -332,10 +330,6 @@ impl TuiApplication {
                 self.autosave_session();
             }
             Ok(Err(error)) => {
-                // Preserve final tool failure/progress events before clearing
-                // pending_stream. This keeps failed-tool turns from ending as a
-                // silent/empty assistant message with no "what failed" context.
-                self.poll_stream_events();
                 self.session.enforce_history_limits();
                 self.session.status = "ready".to_string();
                 self.session.activity.clear();
@@ -373,7 +367,6 @@ impl TuiApplication {
                 self.autosave_session();
             }
             Err(_) => {
-                self.poll_stream_events();
                 self.session.enforce_history_limits();
                 self.session.status = "ready".to_string();
                 self.session.activity.clear();
@@ -652,7 +645,11 @@ Steering: {display_content}{attachment_note}"
     }
 
     pub(crate) fn turn_repair(&mut self, force: bool) -> Option<String> {
-        self.poll_stream_events();
+        if self.pending_send.is_none() {
+            self.drain_queued_stream();
+        } else {
+            self.poll_stream_events();
+        }
 
         if let Some(handle) = self.pending_send.take() {
             if handle.is_finished() {
@@ -680,6 +677,7 @@ Steering: {display_content}{attachment_note}"
                     cancel_token.store(true, Ordering::SeqCst);
                 }
                 drop(handle);
+                self.drain_queued_stream();
                 self.clear_pending_turn_runtime_handles();
                 self.session.status = "ready".to_string();
                 self.session.activity.clear();
@@ -1611,24 +1609,25 @@ Steering: {display_content}{attachment_note}"
 
     pub(crate) fn poll_stream_events(&mut self) {
         const MAX_STREAM_EVENTS_PER_POLL: usize = 256;
+        self.process_stream_events(MAX_STREAM_EVENTS_PER_POLL);
+    }
 
-        let mut events = Vec::new();
-        let mut reached_frame_budget = false;
-        if let Some(receiver) = &self.pending_stream {
-            for _ in 0..MAX_STREAM_EVENTS_PER_POLL {
-                match receiver.try_recv() {
-                    Ok(event) => events.push(event),
-                    Err(mpsc::TryRecvError::Empty) => break,
-                    Err(mpsc::TryRecvError::Disconnected) => break,
-                }
-            }
-            reached_frame_budget = events.len() == MAX_STREAM_EVENTS_PER_POLL;
-        }
-        if events.is_empty() {
-            return;
-        }
-        self.pending_turn_last_activity_at = Some(Instant::now());
-        for event in events {
+    pub(crate) fn drain_queued_stream(&mut self) {
+        // Never wait for a sender or loop indefinitely during exit or repair.
+        self.process_stream_events(STREAM_CHANNEL_CAPACITY);
+    }
+
+    fn process_stream_events(&mut self, limit: usize) {
+        let mut processed = 0;
+        while processed < limit {
+            let Some(event) = self
+                .pending_stream
+                .as_ref()
+                .and_then(|rx| rx.try_recv().ok())
+            else {
+                break;
+            };
+            processed += 1;
             match event {
                 StreamEvent::Delta(delta) => {
                     let assistant_index = self
@@ -1731,7 +1730,7 @@ Steering: {display_content}{attachment_note}"
                         content.push_str("\n\n");
                         content.push_str(detail);
                     }
-                    self.push_live_tool_message(content.clone());
+                    self.push_live_tool_message(content);
                     self.complete_task_for_tool_end(&name, ok, &summary, detail);
                     if ok && let Some(detail) = detail {
                         self.push_assistant_tool_artifact(&name, detail);
@@ -1739,12 +1738,13 @@ Steering: {display_content}{attachment_note}"
                 }
             }
         }
+        if processed == 0 {
+            return;
+        }
+        self.pending_turn_last_activity_at = Some(Instant::now());
         self.session.enforce_history_limits();
         self.redraw_requested = true;
-        if reached_frame_budget {
-            // Leave remaining deltas for the next UI tick. This prevents a hot
-            // streaming provider from monopolizing the TUI thread and starving
-            // redraw/input/finalization work.
+        if processed == limit {
             self.session.activity_tick = self.session.activity_tick.saturating_add(1);
         }
     }
