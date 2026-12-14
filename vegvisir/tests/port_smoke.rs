@@ -328,6 +328,48 @@ impl Drop for EnvVarGuard {
     }
 }
 
+// Closing a test socket with unread POST bytes can reset the connection
+// before the client receives the response. Read the complete length-framed
+// request even when headers and body arrive in different TCP packets.
+fn read_test_http_request(source: impl Read) -> anyhow::Result<Vec<u8>> {
+    let mut reader = std::io::BufReader::new(source);
+    let mut bytes = Vec::new();
+    let mut len = 0_usize;
+    loop {
+        let start = bytes.len();
+        anyhow::ensure!(
+            reader.read_until(b'\n', &mut bytes)? > 0,
+            "incomplete HTTP headers"
+        );
+        let line = std::str::from_utf8(&bytes[start..])?.trim_end();
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            len = value.trim().parse()?;
+        }
+    }
+    let start = bytes.len();
+    bytes.resize(start + len, 0);
+    reader.read_exact(&mut bytes[start..])?;
+    Ok(bytes)
+}
+
+#[test]
+fn mock_http_reader_waits_for_body_and_rejects_early_eof() -> anyhow::Result<()> {
+    let head = b"POST / HTTP/1.1\r\ncontent-length: 4\r\n\r\n";
+    let body = "🧭".as_bytes();
+    assert_eq!(
+        read_test_http_request(head.as_slice().chain(body))?,
+        [head.as_slice(), body].concat()
+    );
+    assert!(read_test_http_request(head.as_slice()).is_err());
+    assert!(read_test_http_request(&head[..head.len() - 2]).is_err());
+    Ok(())
+}
+
 fn bwrap_available() -> bool {
     std::process::Command::new("bwrap")
         .arg("--version")
@@ -2355,15 +2397,7 @@ fn xai_model_discovery_reads_live_provider_models() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body =
             r#"{"data":[{"id":"xai-live-from-provider","display_name":"xAI Live From Provider"}]}"#;
         write!(
@@ -2493,15 +2527,7 @@ fn openai_compatible_model_discovery_reads_live_models() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = r#"{"data":[{"id":"gpt-live","display_name":"GPT Live"}]}"#;
         write!(
             stream,
@@ -2542,15 +2568,7 @@ fn models_command_refreshes_selected_provider_models() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<()> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        read_test_http_request(&mut stream)?;
         let body = r#"{"data":[{"id":"gpt-refreshed"}]}"#;
         write!(
             stream,
@@ -2594,15 +2612,7 @@ fn model_selection_refreshes_before_rejecting_dynamic_models() -> anyhow::Result
     let server = thread::spawn(move || -> anyhow::Result<()> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        read_test_http_request(&mut stream)?;
         let body = r#"{"data":[{"id":"gpt-selected-live"}]}"#;
         write!(
             stream,
@@ -2668,15 +2678,7 @@ fn openai_sso_model_discovery_uses_saved_tokens() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = r#"{"models":[{"slug":"gpt-5.6-sol","display_name":"GPT-5.6-Sol","context_window":372000,"supported_in_api":true,"visibility":"list"},{"slug":"gpt-5.6-terra","display_name":"GPT-5.6-Terra","context_window":372000,"supported_in_api":true,"visibility":"list"},{"slug":"gpt-5.6-luna","display_name":"GPT-5.6-Luna","context_window":372000,"supported_in_api":true,"visibility":"list"}]}"#;
         write!(
             stream,
@@ -2785,24 +2787,7 @@ fn openai_sso_provider_streams_responses_api_text() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hello \"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"sso\"}\n\ndata: [DONE]\n\n";
         write!(
             stream,
@@ -2936,24 +2921,7 @@ fn openai_sso_provider_runs_responses_tool_loop() -> anyhow::Result<()> {
             let response_body = format!("{response_body}\n\n");
             let (mut stream, _) = listener.accept()?;
             stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-            let mut bytes = Vec::new();
-            let mut buffer = [0_u8; 4096];
-            loop {
-                let n = stream.read(&mut buffer)?;
-                bytes.extend_from_slice(&buffer[..n]);
-                let request = String::from_utf8_lossy(&bytes);
-                let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                    continue;
-                };
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| line.strip_prefix("Content-Length: "))
-                    .and_then(|value| value.trim().parse::<usize>().ok())
-                    .unwrap_or(0);
-                if body.len() >= content_length {
-                    break;
-                }
-            }
+            let bytes = read_test_http_request(&mut stream)?;
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{}",
@@ -3049,24 +3017,7 @@ fn openai_sso_provider_sends_valid_input_for_system_only_envelopes() -> anyhow::
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body =
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: [DONE]\n\n";
         write!(
@@ -3135,24 +3086,7 @@ fn openai_sso_exchange_code_extracts_account_and_tokens() -> anyhow::Result<()> 
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = json!({
             "id_token": id_token,
             "access_token": "access-exchange",
@@ -3196,24 +3130,7 @@ fn openai_compatible_provider_sends_image_attachments_as_data_urls() -> anyhow::
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = r#"{"choices":[{"message":{"content":"saw image"}}]}"#;
         write!(
             stream,
@@ -7328,24 +7245,7 @@ fn openai_compatible_provider_consumes_cms_envelope() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"provider saw \"}}]}\n\n",
@@ -7409,24 +7309,7 @@ fn openai_envelope_stream_emits_deltas() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<()> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        read_test_http_request(&mut stream)?;
         let body = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"part \"}}]}\n\n",
             "data: {\"choices\":[{\"delta\":{\"content\":\"two\"}}]}\n\n",
@@ -7479,24 +7362,7 @@ fn openai_provider_routes_through_responses_api() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let body = concat!(
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"responses \"}\n\n",
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"api\"}\n\n",
@@ -7564,24 +7430,7 @@ fn cms_envelope_send_includes_harness_system_prompt() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n",
@@ -8009,24 +7858,7 @@ fn openai_compatible_provider_streams_regular_chat_messages_by_default() -> anyh
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = concat!(
             "data: {\"choices\":[{\"delta\":{\"content\":\"regular \"}}]}\n\n",
@@ -8086,15 +7918,7 @@ fn providers_accept_successful_empty_sse_streams() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<()> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            if String::from_utf8_lossy(&bytes).contains("\r\n\r\n") {
-                break;
-            }
-        }
+        read_test_http_request(&mut stream)?;
         let body = "data: [DONE]\n\n";
         write!(
             stream,
@@ -8149,24 +7973,7 @@ fn openai_compatible_provider_includes_http_error_body() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<()> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        read_test_http_request(&mut stream)?;
         let body = r#"{"error":{"message":"Incorrect API key provided"}}"#;
         write!(
             stream,
@@ -8228,24 +8035,7 @@ fn anthropic_provider_streams_messages_with_system_prompt() -> anyhow::Result<()
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = concat!(
             "data: {\"type\":\"content_block_delta\",\"delta\":{\"text\":\"anthropic \"}}\n\n",
@@ -8432,24 +8222,7 @@ fn google_provider_streams_generate_content() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = concat!(
             "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"gemini \"}]}}]}\n\n",
@@ -9683,24 +9456,7 @@ fn openai_compatible_provider_can_opt_out_of_streaming() -> anyhow::Result<()> {
     let server = thread::spawn(move || -> anyhow::Result<String> {
         let (mut stream, _) = listener.accept()?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let mut bytes = Vec::new();
-        let mut buffer = [0_u8; 4096];
-        loop {
-            let n = stream.read(&mut buffer)?;
-            bytes.extend_from_slice(&buffer[..n]);
-            let request = String::from_utf8_lossy(&bytes);
-            let Some((headers, body)) = request.split_once("\r\n\r\n") else {
-                continue;
-            };
-            let content_length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("Content-Length: "))
-                .and_then(|value| value.trim().parse::<usize>().ok())
-                .unwrap_or(0);
-            if body.len() >= content_length {
-                break;
-            }
-        }
+        let bytes = read_test_http_request(&mut stream)?;
         let request = String::from_utf8_lossy(&bytes).to_string();
         let body = r#"{"choices":[{"message":{"content":"provider nonstream response"}}]}"#;
         write!(
