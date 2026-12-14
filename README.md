@@ -8,6 +8,10 @@ Vegvisir is designed first for serious engineering workflows: code maintenance, 
 
 ## Screenshots
 
+[Vegvisir Desktop](docs/desktop-app.md) opens in Focus view. Switch to Canvas for saved multi-panel workspaces.
+
+![Desktop focus view with the demo app-server](docs/assets/screenshots/desktop-focus.png)
+
 Vegvisir is built around a terminal workbench that keeps the conversation, tool log, session state, context budget, skills, and command surfaces visible while work is happening.
 
 ![Vegvisir verification and Solarium session trace](docs/assets/screenshots/vegvisir-readme-1.jpg)

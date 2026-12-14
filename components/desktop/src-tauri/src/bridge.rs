@@ -257,15 +257,24 @@ fn bundled_binary_candidates(binary: &str) -> Vec<PathBuf> {
     candidates
 }
 
+fn bridge_binary_name(
+    requested: Option<String>,
+    binary: Option<String>,
+    installer_bridge: Option<String>,
+) -> String {
+    [requested, binary, installer_bridge]
+        .into_iter()
+        .flatten()
+        .find(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "vegvisir".to_string())
+}
+
 fn resolve_vegvisir_binary(requested: Option<String>) -> Result<PathBuf, String> {
-    let binary = requested
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            env::var("VEGVISIR_BINARY")
-                .ok()
-                .filter(|value| !value.trim().is_empty())
-        })
-        .unwrap_or_else(|| "vegvisir".to_string());
+    let binary = bridge_binary_name(
+        requested,
+        env::var("VEGVISIR_BINARY").ok(),
+        env::var("VEGVISIR_DESKTOP_BRIDGE").ok(),
+    );
 
     let mut candidates = bundled_binary_candidates(binary.trim());
     candidates.extend(path_candidates(binary.trim()));
@@ -625,6 +634,24 @@ pub async fn bridge_restart(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_bridge_precedes_path_but_respects_user_choices() {
+        let installer = || Some("/opt/vegvisir/bin/vegvisir".to_string());
+        assert_eq!(
+            bridge_binary_name(Some(" ".into()), None, installer()),
+            "/opt/vegvisir/bin/vegvisir"
+        );
+        assert_eq!(
+            bridge_binary_name(None, Some("env".into()), installer()),
+            "env"
+        );
+        assert_eq!(
+            bridge_binary_name(Some("settings".into()), Some("env".into()), installer()),
+            "settings"
+        );
+        assert_eq!(bridge_binary_name(None, None, None), "vegvisir");
+    }
 
     #[test]
     fn vegvisir_binary_variants_include_cargo_target_name() {

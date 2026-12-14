@@ -150,12 +150,13 @@ The desktop app must preserve these Vegvisir feature areas.
 | System prompt | Inspect and optionally edit prompt through bridge methods. | Vegvisir config/session path |
 | Security policy | Respect approvals, workspace scope, dangerous-bypass startup-only behavior, and preserve-user-work rules. | Vegvisir policy layer |
 
-## Initial UI Panels
+## Desktop panels
 
 The workbench includes these panels.
 
 - **Chat** — transcript, assistant streaming buffer, and one composer that sends natural-language turns or slash commands typed with `/`.
 - **Sessions** — saved-session loader for the active workspace using structured `session.list` and `session.load` bridge methods.
+- **Explorer** — browse directories and select the project workspace.
 - **Work log** — raw bridge events for tool/progress/debug visibility.
 - **Approvals** — pending approval queue and approve/deny actions.
 - **Tools** — tool inventory and risky marker display.
@@ -211,12 +212,14 @@ If the GUI needs a capability that the bridge does not expose yet, add a bridge 
 4. Add bridge methods for subagent board listing and detail inspection.
 5. Add bridge methods for Skiller workflows beyond slash-command passthrough.
 6. Add bridge methods for Solarium jobs and evidence artifacts.
-7. Add real Markdown rendering in the desktop transcript.
+7. Expand Markdown coverage for the desktop transcript.
 8. Add transcript search/export and file/diff review panes.
-9. Add workspace picker and recent-workspace persistence.
+9. Add a list of recent workspaces to the picker.
 10. Package desktop releases after parity-critical bridge gaps are closed.
 
 ## Development Commands
+
+On Linux, run `scripts/run-desktop.sh` from the repository root to build and start the current checkout. The script installs locked web dependencies if the Tauri CLI is missing, builds a debug executable with embedded web assets, and sets `VEGVISIR_BINARY` to the matching debug harness unless you already set it. Use `scripts/run-desktop.sh --build-only` to skip launch. The script honors `CARGO_TARGET_DIR` and leaves your installed version and saved profile in place. After updating the web dependency lockfile, run `npm --prefix components/desktop ci`.
 
 From the main Vegvisir CLI, launch the desktop shell with:
 
@@ -250,7 +253,7 @@ npm run build
 
 The desktop app auto-starts the bridge on launch and expects a `vegvisir` binary by default. Packaged GUI apps do not always inherit the interactive shell `PATH`, so the Tauri backend searches:
 
-- the configured binary path;
+- the configured binary path in Settings, then `VEGVISIR_BINARY`, then the installer’s `VEGVISIR_DESKTOP_BRIDGE` value, using the first nonblank setting as the requested executable name or path;
 - the inherited `PATH`;
 - `$HOME/.local/bin/vegvisir`;
 - `$HOME/bin/vegvisir`;
