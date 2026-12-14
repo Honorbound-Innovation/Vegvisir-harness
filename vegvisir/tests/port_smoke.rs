@@ -2703,6 +2703,7 @@ fn openai_sso_model_discovery_uses_saved_tokens() -> anyhow::Result<()> {
                 "auth_root".to_string(),
                 json!(tmp.path().display().to_string()),
             ),
+            ("codex_client_version".to_string(), json!("0.157.1")),
         ]
         .into_iter()
         .collect(),
@@ -2718,7 +2719,7 @@ fn openai_sso_model_discovery_uses_saved_tokens() -> anyhow::Result<()> {
     assert_eq!(models[1].name, "gpt-5.6-terra");
     assert_eq!(models[2].name, "gpt-5.6-luna");
     let request = server.join().expect("server thread completed")?;
-    assert!(request.contains("GET /models HTTP/1.1"));
+    assert!(request.contains("GET /models?client_version=0.157.1 HTTP/1.1"));
     assert!(request.contains("Authorization: Bearer sso-access-token"));
     assert!(request.contains("ChatGPT-Account-ID: acct-test"));
     Ok(())

@@ -15,6 +15,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 pub const CHATGPT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
+pub const DEFAULT_CODEX_CLIENT_VERSION: &str = "0.157.1";
 const ISSUER: &str = "https://auth.openai.com";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
 const SCOPE: &str = "openid profile email offline_access api.connectors.read api.connectors.invoke";
@@ -368,6 +369,17 @@ pub fn codex_base_url(metadata: &BTreeMap<String, Value>) -> String {
         .and_then(Value::as_str)
         .unwrap_or(CHATGPT_CODEX_BASE_URL)
         .trim_end_matches('/')
+        .to_string()
+}
+
+/// Returns the Codex catalog protocol version expected by the ChatGPT model endpoint.
+pub fn codex_client_version(metadata: &BTreeMap<String, Value>) -> String {
+    metadata
+        .get("codex_client_version")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .unwrap_or(DEFAULT_CODEX_CLIENT_VERSION)
         .to_string()
 }
 

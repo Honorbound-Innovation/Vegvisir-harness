@@ -23,6 +23,7 @@
       "auth_type": "oauth",
       "enabled": true,
       "metadata": {
+        "codex_client_version": "0.157.1",
         "note": "Vegvisir owns this OAuth login and stores tokens under the Vegvisir data directory. It does not require Codex CLI, capture ChatGPT passwords, or scrape web sessions."
       }
     },

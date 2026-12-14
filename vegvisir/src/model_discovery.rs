@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use crate::{
     core::{ModelInfo, ProviderConfig},
     environment::get_env,
-    openai_sso::{codex_base_url, load_fresh_tokens_for_metadata},
+    openai_sso::{codex_base_url, codex_client_version, load_fresh_tokens_for_metadata},
     provider::{
         direct_provider_auth_allowed, direct_provider_auth_error, hbse_default_or_configured_socket,
     },
@@ -325,8 +325,14 @@ pub fn discover_ollama_models(provider: &ProviderConfig) -> anyhow::Result<Vec<M
 
 pub fn discover_openai_sso_models(provider: &ProviderConfig) -> anyhow::Result<Vec<ModelInfo>> {
     let tokens = load_fresh_tokens_for_metadata(&provider.metadata)?;
+    let client_version = codex_client_version(&provider.metadata);
+    let url = format!(
+        "{}/models?client_version={}",
+        codex_base_url(&provider.metadata),
+        urlencoding::encode(&client_version)
+    );
     let data = get_json(
-        ureq::get(&format!("{}/models", codex_base_url(&provider.metadata)))
+        ureq::get(&url)
             .set("Authorization", &format!("Bearer {}", tokens.access_token))
             .set("ChatGPT-Account-ID", &tokens.account_id)
             .set("Accept", "application/json"),
