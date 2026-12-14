@@ -417,6 +417,10 @@ Purpose:
 
 Launches the Vegvisir Desktop app from the main Vegvisir CLI. It first honors an explicit packaged binary path, then `VEGVISIR_DESKTOP_BINARY`, then installed `vegvisir-desktop` helpers on `PATH` or source-adjacent desktop launchers, and finally falls back to launching the source checkout with `npm run dev` when `components/desktop` is available.
 
+The standalone launcher is `vegvisir-desktop`. The sidebar and active view scroll independently. In Chat, scroll up to read earlier messages while a response streams. The input and Send button stay visible. Sending a message returns you to the latest reply.
+
+Under **Settings → Appearance**, choose **Follow desktop**, **Dark** or **Light**. Appearance changes apply immediately and persist independently of the bridge settings. Follow desktop is the default. It reads the active Omarchy palette from `$XDG_STATE_HOME/omarchy/current/theme/colors.toml` or the corresponding config directory on older installations. Without a usable palette it follows the system light or dark preference.
+
 Exact help:
 
 ```text

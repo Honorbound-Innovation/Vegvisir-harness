@@ -3,6 +3,8 @@ import '@fontsource-variable/manrope/index.css';
 import '@fontsource-variable/jetbrains-mono/index.css';
 import './styles.css';
 import './workspace.css';
+import landscape from './range.svg?raw';
+import { initAppearance, renderAppearance } from './appearance';
 import { icon, navigation, starters } from './navigation';
 import { APPROVAL_REFRESH_THROTTLE_MS, CHAT_DRAFT_STORAGE_KEY, CHAT_FAILED_OUTBOX_LIMIT, CHAT_FAILED_OUTBOX_STORAGE_KEY, CHAT_RENDER_MESSAGE_LIMIT, CHAT_SCROLL_STICKY_THRESHOLD_PX, DESKTOP_ERROR_VISIBLE_CHARS, DESKTOP_ERROR_WORK_CHARS, EXPLORER_INITIAL_VISIBLE_ENTRIES, EXPLORER_VISIBLE_INCREMENT, GLOBAL_LAYOUT_STORAGE_KEY, LAYOUT_SCHEMA_VERSION, SETTINGS_SCHEMA_VERSION, WORK_RENDER_EVENT_LIMIT } from './config';
 import { cssEscape, escapeHtml } from './html';
@@ -1259,7 +1261,9 @@ function render(): void {
   }
   if (field && (field.id || field.name)) {
     const selector = field.id ? '#' + cssEscape(field.id) : '[name="' + cssEscape(field.name) + '"]';
-    const next = app.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector);
+    const next = app.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+      field.type === 'radio' ? selector + ':checked' : selector,
+    );
     if (next) {
       next.focus({ preventScroll: true });
       if (field.selectionStart !== null) next.setSelectionRange(field.selectionStart, field.selectionEnd);
@@ -1338,7 +1342,7 @@ function renderFooterRail(): string {
 
 function renderError(): string {
   const truncated = state.errorDetails && state.errorDetails.length > state.error.length;
-  return `<div class="mx-auto mt-3 max-w-5xl rounded-xl border border-vv-red/45 bg-vv-red/10 p-3 text-red-100 shadow-danger"><div class="flex flex-wrap items-center justify-between gap-2"><strong>Bridge problem</strong><div class="flex flex-wrap gap-2"><button class="vv-action" id="dismiss-error">Dismiss</button><button class="vv-action vv-action-danger" id="restart-bridge-from-error">Restart bridge</button></div></div><pre class="vv-code vv-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap">${escapeHtml(state.error)}</pre>${truncated ? '<p class="mt-2 text-xs text-red-100/75">Error output was truncated to keep Desktop responsive. Check the persistent bridge log for full stderr/error text.</p>' : ''}</div>`;
+  return `<div class="mx-auto mt-3 max-w-5xl rounded-xl border border-vv-red/45 bg-vv-red/10 p-3 text-vv-red shadow-danger"><div class="flex flex-wrap items-center justify-between gap-2"><strong>Bridge problem</strong><div class="flex flex-wrap gap-2"><button class="vv-action" id="dismiss-error">Dismiss</button><button class="vv-action vv-action-danger" id="restart-bridge-from-error">Restart bridge</button></div></div><pre class="vv-code vv-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap">${escapeHtml(state.error)}</pre>${truncated ? '<p class="mt-2 text-xs text-vv-red/75">Error output was truncated to keep Desktop responsive. Check the persistent bridge log for full stderr/error text.</p>' : ''}</div>`;
 }
 
 function modelWorkingLabel(): string {
@@ -1375,12 +1379,12 @@ function renderApprovalToast(): string {
   const feedback = state.approvalFeedback;
   if (!feedback) return '';
   const tone = feedback.status === 'success'
-    ? 'border-vv-green/45 bg-vv-green/10 text-green-100'
+    ? 'border-vv-green/45 bg-vv-green/10 text-vv-green'
     : feedback.status === 'error'
-      ? 'border-vv-red/45 bg-vv-red/10 text-red-100 shadow-danger'
+      ? 'border-vv-red/45 bg-vv-red/10 text-vv-red shadow-danger'
       : feedback.status === 'denied'
-        ? 'border-vv-amber/45 bg-vv-amber/10 text-amber-100'
-        : 'border-vv-cyan/45 bg-vv-cyan/10 text-cyan-100 shadow-glow';
+        ? 'border-vv-amber/45 bg-vv-amber/10 text-vv-amber'
+        : 'border-vv-cyan/45 bg-vv-cyan/10 text-vv-cyan shadow-glow';
   const dot = feedback.status === 'success'
     ? 'bg-vv-green'
     : feedback.status === 'error'
@@ -1466,7 +1470,7 @@ function renderBlankCanvasEmpty(): string {
   return `
     <div class="absolute inset-0 grid min-h-[34rem] place-items-center p-8 text-center">
       <section class="vv-panel max-w-xl p-6 shadow-glow">
-        <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-3xl border border-vv-line bg-white/[0.045] text-2xl text-vv-cyan">▦</div>
+        <div class="mx-auto mb-4 grid h-14 w-14 place-items-center rounded-3xl border border-vv-line bg-vv-text/[0.045] text-2xl text-vv-cyan">▦</div>
         <h2 class="text-xl font-black">Blank canvas</h2>
         <p class="mt-2 text-sm leading-6 text-vv-muted">Add verified Vegvisir modules from the palette. Layout state is local only; bridge/runtime authority remains in Vegvisir app-server.</p>
         <button class="vv-action vv-action-primary mt-4" data-module-add="chat">Add Chat</button>
@@ -1483,9 +1487,9 @@ function renderModuleFrame(instance: CanvasModuleInstance): string {
   const isRuntimeDanger = instance.panelId === 'runtime' && Boolean(startupDangerousBypassRequested() || runtimeDangerousBypassEnabled());
   return `
     <article data-module-frame="${escapeHtml(instance.id)}" class="vv-canvas-module vv-panel absolute overflow-hidden ${selected ? 'vv-canvas-module-selected' : ''} ${instance.locked ? 'vv-canvas-module-locked' : ''} ${mode === 'compact' ? 'vv-canvas-module-compact' : ''} ${mode === 'collapsed' ? 'vv-canvas-module-collapsed' : ''} ${isApproval || isRuntimeDanger ? 'border-vv-red/60 shadow-danger' : ''}" style="left:${instance.x}px;top:${instance.y}px;width:${instance.width}px;height:${instance.height}px;z-index:${instance.z};">
-      <header class="vv-canvas-module-header ${draggable ? 'vv-canvas-module-draggable' : ''} flex select-none items-center justify-between gap-2 border-b border-vv-line bg-black/32 px-3 py-2" data-module-drag="${escapeHtml(instance.id)}">
+      <header class="vv-canvas-module-header ${draggable ? 'vv-canvas-module-draggable' : ''} flex select-none items-center justify-between gap-2 border-b border-vv-line bg-vv-inset/32 px-3 py-2" data-module-drag="${escapeHtml(instance.id)}">
         <div class="flex min-w-0 items-center gap-2">
-          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-vv-line bg-white/[0.045] text-vv-cyan">${panel.icon}</span>
+          <span class="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-vv-line bg-vv-text/[0.045] text-vv-cyan">${panel.icon}</span>
           <div class="min-w-0">
             <h3 class="truncate text-sm font-black">${escapeHtml(instance.title)}</h3>
             <p class="truncate text-[0.68rem] text-vv-muted">${escapeHtml(panel.hint)}${instance.locked ? ' · locked' : ''}</p>
@@ -1498,7 +1502,7 @@ function renderModuleFrame(instance: CanvasModuleInstance): string {
           <button class="vv-action vv-action-danger px-2 py-1 text-[0.65rem]" data-module-remove="${escapeHtml(instance.id)}">×</button>
         </div>
       </header>
-      ${mode === 'collapsed' ? '' : `<div class="vv-scrollbar h-[calc(100%-2.95rem)] overflow-auto p-3 ${mode === 'compact' ? 'bg-black/10' : ''}" data-panel-root="${escapeHtml(instance.panelId)}">${mode === 'compact' ? renderModuleCompact(instance.panelId) : renderModuleContent(instance.panelId)}</div>`}
+      ${mode === 'collapsed' ? '' : `<div class="vv-scrollbar h-[calc(100%-2.95rem)] overflow-auto p-3 ${mode === 'compact' ? 'bg-vv-inset/10' : ''}" data-panel-root="${escapeHtml(instance.panelId)}">${mode === 'compact' ? renderModuleCompact(instance.panelId) : renderModuleContent(instance.panelId)}</div>`}
       ${draggable ? `<div class="vv-canvas-resize-handle" data-module-resize="${escapeHtml(instance.id)}" title="Resize module"></div>` : ''}
     </article>`;
 }
@@ -1591,7 +1595,7 @@ function renderPendingAssistantMessage(): string {
 
 function renderEmptyTranscript(): string {
   return `<div class="welcome">
-    <div class="landscape" aria-hidden="true"></div>
+    <div class="landscape" aria-hidden="true">${landscape}</div>
     <h2>What are we working on?</h2>
     <div class="starters">${starters.map(([glyph, title, prompt], index) =>
       `<button data-starter="${index}" title="${escapeHtml(prompt)}">${icon(glyph)}${title}${icon('diagonal')}</button>`).join('')}</div>
@@ -1623,13 +1627,13 @@ function renderComposer(): string {
 function renderFailedOutboxRecovery(): string {
   if (!state.failedOutbox.length) return '';
   return `
-    <div class="chat-recovery vv-scrollbar rounded-xl border border-vv-amber/45 bg-vv-amber/10 p-2 text-xs text-amber-100">
+    <div class="chat-recovery vv-scrollbar rounded-xl border border-vv-amber/45 bg-vv-amber/10 p-2 text-xs text-vv-amber">
       <div class="mb-2 font-black">Recovered unsent Desktop message${state.failedOutbox.length === 1 ? '' : 's'}</div>
       <div class="space-y-2">
         ${state.failedOutbox.map((item) => `
-          <div class="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-vv-amber/25 bg-black/16 p-2">
+          <div class="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-vv-amber/25 bg-vv-inset/16 p-2">
             <div class="min-w-0 flex-1">
-              <div class="truncate font-mono text-[0.68rem] text-amber-100/80">${escapeHtml(item.kind)} · ${escapeHtml(formatTimestamp(new Date(item.createdAt).toISOString()))}</div>
+              <div class="truncate font-mono text-[0.68rem] text-vv-amber/80">${escapeHtml(item.kind)} · ${escapeHtml(formatTimestamp(new Date(item.createdAt).toISOString()))}</div>
               <div class="mt-1 line-clamp-2 break-words text-vv-text">${escapeHtml(item.content)}</div>
               <div class="mt-1 truncate text-vv-muted">${escapeHtml(item.error)}</div>
             </div>
@@ -1654,7 +1658,7 @@ function renderSessions(): string {
           </div>
           <button id="refresh-sessions" class="vv-action" ${state.bridgeRunning ? '' : 'disabled'}>Refresh sessions</button>
         </div>
-        <div class="mt-3 rounded-xl border border-vv-line bg-black/18 p-3 text-xs text-vv-muted">Workspace: <span class="font-mono text-vv-text">${escapeHtml(state.sessionListWorkspace || state.session?.workspace || state.settings.workspace || 'current')}</span></div>
+        <div class="mt-3 rounded-xl border border-vv-line bg-vv-inset/18 p-3 text-xs text-vv-muted">Workspace: <span class="font-mono text-vv-text">${escapeHtml(state.sessionListWorkspace || state.session?.workspace || state.settings.workspace || 'current')}</span></div>
       </section>
       <section class="grid gap-3">
         ${sessions.length ? sessions.map(renderSessionCard).join('') : '<div class="vv-panel p-4 text-sm text-vv-muted">No saved sessions loaded for this workspace. Click refresh or type <code class="text-vv-cyan">/sessions</code> in chat.</div>'}
@@ -1705,7 +1709,7 @@ function renderWork(): string {
   return `<div class="space-y-3">${prefix}${visibleEvents.map((event) => `
     <article class="vv-soft-panel p-3 opacity-80">
       <div class="mb-2 flex items-center gap-2 font-mono text-[0.68rem] uppercase tracking-[0.2em] text-vv-muted"><span class="h-2 w-2 rounded-full bg-vv-cyan"></span>${escapeHtml(event.type)}</div>
-      <pre class="vv-code whitespace-pre-wrap break-words rounded-xl bg-black/18 p-3">${escapeHtml(JSON.stringify(bridgeEventDisplayPayload(event), null, 2))}</pre>
+      <pre class="vv-code whitespace-pre-wrap break-words rounded-xl bg-vv-inset/18 p-3">${escapeHtml(JSON.stringify(bridgeEventDisplayPayload(event), null, 2))}</pre>
     </article>
   `).join('') || '<p class="text-vv-muted">No bridge events yet.</p>'}</div>`;
 }
@@ -1713,7 +1717,7 @@ function renderWork(): string {
 function renderApprovals(): string {
   const last = state.approvalFeedback;
   const lastResult = last && last.status !== 'pending'
-    ? `<div class="vv-panel mb-4 p-4 text-sm ${last.status === 'success' ? 'border-vv-green/45 text-green-100' : last.status === 'error' ? 'border-vv-red/45 text-red-100' : 'border-vv-amber/45 text-amber-100'}">
+    ? `<div class="vv-panel mb-4 p-4 text-sm ${last.status === 'success' ? 'border-vv-green/45 text-vv-green' : last.status === 'error' ? 'border-vv-red/45 text-vv-red' : 'border-vv-amber/45 text-vv-amber'}">
         <div class="font-black">Last approval result</div>
         <p class="mt-2 leading-6">${escapeHtml(last.message)}</p>
       </div>`
@@ -1727,13 +1731,13 @@ function renderApprovalCard(approval: any): string {
   const feedback = id ? state.approvalActions[id] : undefined;
   const busy = feedback?.status === 'pending';
   const statusLine = feedback
-    ? `<div class="mt-3 rounded-xl border border-vv-cyan/35 bg-vv-cyan/10 px-3 py-2 text-xs text-cyan-100"><span class="inline-block h-2 w-2 rounded-full bg-vv-cyan ${busy ? 'animate-pulse' : ''}"></span> ${escapeHtml(feedback.message)}</div>`
+    ? `<div class="mt-3 rounded-xl border border-vv-cyan/35 bg-vv-cyan/10 px-3 py-2 text-xs text-vv-cyan"><span class="inline-block h-2 w-2 rounded-full bg-vv-cyan ${busy ? 'animate-pulse' : ''}"></span> ${escapeHtml(feedback.message)}</div>`
     : '';
   return `
     <article class="rounded-[1.05rem] border border-vv-red/45 bg-vv-red/10 p-4 shadow-danger">
-      <h3 class="text-base font-black text-red-100">${escapeHtml(approval.tool_name ?? approval.toolName ?? 'approval')}</h3>
-      <p class="mt-2 text-sm text-red-100/75">${escapeHtml(approval.reason ?? approval.risk_label ?? 'Risky action requires approval.')}</p>
-      <pre class="vv-code mt-3 whitespace-pre-wrap rounded-xl bg-black/20 p-3">${escapeHtml(JSON.stringify(approval.args ?? {}, null, 2))}</pre>
+      <h3 class="text-base font-black text-vv-red">${escapeHtml(approval.tool_name ?? approval.toolName ?? 'approval')}</h3>
+      <p class="mt-2 text-sm text-vv-red/75">${escapeHtml(approval.reason ?? approval.risk_label ?? 'Risky action requires approval.')}</p>
+      <pre class="vv-code mt-3 whitespace-pre-wrap rounded-xl bg-vv-inset/20 p-3">${escapeHtml(JSON.stringify(approval.args ?? {}, null, 2))}</pre>
       ${statusLine}
       <div class="mt-3 flex flex-wrap gap-2">
         <button class="vv-action" data-approval="${escapeHtml(id)}" data-method="approvals.approveOnceAndExecute" ${busy ? 'disabled' : ''}>${busy ? 'Working…' : 'Approve once'}</button>
@@ -1937,7 +1941,7 @@ function renderMethodWorkbench(title: string, description: string, actions: stri
 function renderBridgeMethodParameterForm(selectedMethod: string): string {
   const draft = state.bridgeDraft;
   return `
-    <div class="mt-4 rounded-2xl border border-vv-line bg-black/16 p-3">
+    <div class="mt-4 rounded-2xl border border-vv-line bg-vv-inset/16 p-3">
       <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-black">Parameterized method call</h3>
@@ -1955,13 +1959,13 @@ function renderBridgeMethodParameterForm(selectedMethod: string): string {
         ${bridgeDraftField('target', 'Target', draft.target, 'verify/eval target')}
         ${bridgeDraftField('scope', 'Scope', draft.scope, 'all/runtime/global')}
         ${bridgeDraftField('limit', 'Limit', draft.limit, 'numeric limit')}
-        <label class="flex items-center gap-2 rounded-xl border border-vv-line bg-black/20 px-3 py-2 text-xs text-vv-muted"><input type="checkbox" data-bridge-param="global" ${draft.global ? 'checked' : ''} /> Global</label>
+        <label class="flex items-center gap-2 rounded-xl border border-vv-line bg-vv-inset/20 px-3 py-2 text-xs text-vv-muted"><input type="checkbox" data-bridge-param="global" ${draft.global ? 'checked' : ''} /> Global</label>
       </div>
     </div>`;
 }
 
 function bridgeDraftField(name: keyof Omit<BridgeMethodDraft, 'global'>, label: string, value: string, placeholder: string): string {
-  return `<label class="grid gap-1"><span class="text-[0.68rem] text-vv-muted">${escapeHtml(label)}</span><input class="vv-focus rounded-xl border border-vv-line bg-black/20 px-3 py-2 text-xs text-vv-text placeholder:text-vv-dim" data-bridge-param="${escapeHtml(name)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" /></label>`;
+  return `<label class="grid gap-1"><span class="text-[0.68rem] text-vv-muted">${escapeHtml(label)}</span><input class="vv-focus rounded-xl border border-vv-line bg-vv-inset/20 px-3 py-2 text-xs text-vv-text placeholder:text-vv-dim" data-bridge-param="${escapeHtml(name)}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" /></label>`;
 }
 
 function methodOutputText(method: string): string {
@@ -1979,7 +1983,7 @@ function renderCommands(): string {
         <h2 class="text-base font-black">Full Vegvisir command surface</h2>
         <p class="mt-2 text-xs leading-5 text-vv-muted">Every registered Vegvisir slash command is discoverable here and can be invoked through <code class="text-vv-cyan">command.invoke</code>. Structured app panels are convenience wrappers, not a separate runtime.</p>
         <div class="mt-3 flex gap-2">
-          <input id="command-palette-input" class="vv-focus min-w-0 flex-1 rounded-xl border border-vv-line bg-black/20 px-3 py-2 text-xs text-vv-text placeholder:text-vv-dim" placeholder="/subagents list, /mcp status, /skills status, /verify runtime..." />
+          <input id="command-palette-input" class="vv-focus min-w-0 flex-1 rounded-xl border border-vv-line bg-vv-inset/20 px-3 py-2 text-xs text-vv-text placeholder:text-vv-dim" placeholder="/subagents list, /mcp status, /skills status, /verify runtime..." />
           <button id="run-palette-command" class="vv-action">Invoke</button>
         </div>
       </div>
@@ -2032,10 +2036,10 @@ function renderRuntime(): string {
         <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           <button class="vv-action" data-fast="true">Fast on</button>
           <button class="vv-action" data-fast="false">Fast off</button>
-          <select id="effort-select" class="vv-focus rounded-xl border border-vv-line bg-black/30 px-3 py-2 text-sm text-vv-text">
+          <select id="effort-select" class="vv-focus rounded-xl border border-vv-line bg-vv-inset/30 px-3 py-2 text-sm text-vv-text">
             <option value="default">effort: default</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option>
           </select>
-          <div class="flex gap-2"><input id="tool-limit-input" class="vv-focus min-w-0 rounded-xl border border-vv-line bg-black/30 px-3 py-2 text-sm text-vv-text" placeholder="tool rounds/default" /><button id="set-tool-limit" class="vv-action">Set</button></div>
+          <div class="flex gap-2"><input id="tool-limit-input" class="vv-focus min-w-0 rounded-xl border border-vv-line bg-vv-inset/30 px-3 py-2 text-sm text-vv-text" placeholder="tool rounds/default" /><button id="set-tool-limit" class="vv-action">Set</button></div>
         </div>
       </section>
       <div class="grid gap-4 lg:grid-cols-2"><section><h3 class="mb-2 font-black">Status</h3>${renderPre(JSON.stringify(runtime.session ?? state.session ?? {}, null, 2))}</section><section><h3 class="mb-2 font-black">Policy output</h3>${renderPre(`${runtime.status_output ?? ''}
@@ -2091,15 +2095,15 @@ function renderExplorer(): string {
           </div>
         </div>
         <div class="mt-3 flex gap-2">
-          <input id="explorer-path-input" class="vv-focus min-w-0 flex-1 rounded-xl border border-vv-line bg-black/20 px-3 py-2 font-mono text-xs text-vv-text placeholder:text-vv-dim" value="${escapeHtml(explorer.path || currentWorkspace)}" placeholder="Directory path" />
+          <input id="explorer-path-input" class="vv-focus min-w-0 flex-1 rounded-xl border border-vv-line bg-vv-inset/20 px-3 py-2 font-mono text-xs text-vv-text placeholder:text-vv-dim" value="${escapeHtml(explorer.path || currentWorkspace)}" placeholder="Directory path" />
           <button class="vv-action" id="explorer-go">Go</button>
           <button class="vv-action vv-action-primary" data-explorer-switch-workspace="${escapeHtml(workspacePath)}" ${workspacePath ? '' : 'disabled'}>${state.bridgeRunning ? 'Switch + restart' : 'Set workspace'}</button>
         </div>
-        ${explorer.error ? `<pre class="vv-code mt-3 whitespace-pre-wrap rounded-xl border border-vv-red/45 bg-vv-red/10 p-3 text-red-100">${escapeHtml(explorer.error)}</pre>` : ''}
+        ${explorer.error ? `<pre class="vv-code mt-3 whitespace-pre-wrap rounded-xl border border-vv-red/45 bg-vv-red/10 p-3 text-vv-red">${escapeHtml(explorer.error)}</pre>` : ''}
         ${renderExplorerBreadcrumbs(explorer.path)}
       </section>
       <section class="vv-panel grid min-h-0 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-hidden p-0">
-        <div class="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 border-b border-vv-line bg-black/20 px-3 py-2 font-mono text-[0.68rem] uppercase tracking-[0.18em] text-vv-muted">
+        <div class="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] gap-2 border-b border-vv-line bg-vv-inset/20 px-3 py-2 font-mono text-[0.68rem] uppercase tracking-[0.18em] text-vv-muted">
           <span>Name</span><span>Size</span><span>Modified</span><span>Action</span>
         </div>
         <div class="vv-scrollbar min-h-0 overflow-auto" data-explorer-list tabindex="0" aria-label="Directory entries">
@@ -2129,7 +2133,7 @@ function renderExplorerEntries(): string {
     ? `<div class="border-b border-vv-line/60 bg-vv-amber/10 px-3 py-2 text-xs text-vv-amber">Showing first ${explorer.entries.length.toLocaleString()} entries returned by the native browser limit. Narrow the path if this directory is larger.</div>`
     : '';
   const showMore = hiddenCount > 0
-    ? `<button class="w-full border-b border-vv-line/60 px-3 py-3 text-left text-xs font-semibold text-vv-cyan hover:bg-white/[0.035]" data-explorer-show-more="1">Show ${Math.min(EXPLORER_VISIBLE_INCREMENT, hiddenCount).toLocaleString()} more entries (${hiddenCount.toLocaleString()} hidden)</button>`
+    ? `<button class="w-full border-b border-vv-line/60 px-3 py-3 text-left text-xs font-semibold text-vv-cyan hover:bg-vv-text/[0.035]" data-explorer-show-more="1">Show ${Math.min(EXPLORER_VISIBLE_INCREMENT, hiddenCount).toLocaleString()} more entries (${hiddenCount.toLocaleString()} hidden)</button>`
     : '';
   return `${backendTruncated}${visibleEntries.map(renderExplorerEntry).join('')}${showMore}`;
 }
@@ -2151,10 +2155,10 @@ function renderExplorerEntry(entry: FileExplorerEntry): string {
   const icon = entry.isDir ? (entry.gitRepo ? '⌬' : '▸') : '·';
   const typeLabel = entry.isDir ? (entry.gitRepo ? 'git workspace' : 'directory') : entry.isSymlink ? 'symlink' : 'file';
   return `
-    <div class="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 border-b border-vv-line/60 px-3 py-2 text-sm ${selected ? 'bg-vv-cyan/10' : 'hover:bg-white/[0.035]'}">
+    <div class="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-2 border-b border-vv-line/60 px-3 py-2 text-sm ${selected ? 'bg-vv-cyan/10' : 'hover:bg-vv-text/[0.035]'}">
       <button class="min-w-0 text-left" data-explorer-select="${escapeHtml(entry.path)}" ${entry.isDir ? `data-explorer-open="${escapeHtml(entry.path)}"` : ''}>
         <div class="flex min-w-0 items-center gap-2">
-          <span class="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-vv-line bg-white/[0.035] text-vv-cyan">${icon}</span>
+          <span class="grid h-6 w-6 shrink-0 place-items-center rounded-lg border border-vv-line bg-vv-text/[0.035] text-vv-cyan">${icon}</span>
           <span class="truncate font-semibold text-vv-text">${escapeHtml(entry.name)}</span>
           <span class="vv-pill shrink-0 ${entry.gitRepo ? 'text-vv-green' : ''}">${escapeHtml(typeLabel)}</span>
         </div>
@@ -2265,7 +2269,9 @@ function renderSystem(): string {
 
 function renderSettings(): string {
   return `
+    ${renderAppearance()}
     <form class="vv-panel grid max-w-3xl gap-3 p-4" id="settings-form">
+      <h2 class="text-base font-bold">Bridge settings</h2>
       ${field('vegvisirBinary', 'Vegvisir binary', state.settings.vegvisirBinary ?? '')}
       ${field('workspace', 'Workspace', state.settings.workspace ?? '')}
       ${field('provider', 'Provider', state.settings.provider ?? '')}
@@ -2281,7 +2287,7 @@ function renderSettings(): string {
 }
 
 function field(name: string, label: string, value: string): string {
-  return `<label class="grid gap-1.5"><span class="text-xs text-vv-muted">${escapeHtml(label)}</span><input class="vv-focus rounded-xl border border-vv-line bg-black/20 px-3 py-2 text-sm text-vv-text" name="${name}" value="${escapeHtml(value)}" /></label>`;
+  return `<label class="grid gap-1.5"><span class="text-xs text-vv-muted">${escapeHtml(label)}</span><input class="vv-focus rounded-xl border border-vv-line bg-vv-inset/20 px-3 py-2 text-sm text-vv-text" name="${name}" value="${escapeHtml(value)}" /></label>`;
 }
 
 function renderPre(value: string): string {
@@ -2969,6 +2975,7 @@ function updateBridgeDraftFromForm(event: Event): void {
 }
 
 async function bootstrap(): Promise<void> {
+  initAppearance();
   bindEvents();
   render();
   await refreshStatus();

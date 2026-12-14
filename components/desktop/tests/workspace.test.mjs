@@ -27,9 +27,11 @@ test('desktop panels and chat work with the real demo app-server', async (t) => 
   page.setDefaultTimeout(8000);
   const errors = [];
   page.on('pageerror', err => errors.push(err.message));
+  let desktopPalette = { name: 'Test forest', colors: { background: '#080a12', foreground: '#d8e4ef', accent: '#b6ff2e' } };
   // Replace only the Tauri IPC transport. Exercise the shipped web bundle and JSONL protocol.
   await page.exposeFunction('nativeInvoke', (command, args) => {
     switch (command) {
+      case 'desktop_palette': return desktopPalette;
       case 'fs_list_directory': return {
         path: workspace, entries: Array.from({ length: 70 }, (_, i) =>
           ({ name: 'file-' + i, path: join(workspace, 'file-' + i), isFile: true })),
@@ -142,5 +144,31 @@ test('desktop panels and chat work with the real demo app-server', async (t) => 
     return !document.querySelector('#send-turn').disabled && el.scrollHeight - el.clientHeight - el.scrollTop < 2;
   });
   await checkViewport();
+  await page.click('#toggle-rail');
+  await page.click('.rail [data-panel="settings"]');
+  const choose = value => page.check('input[name="appearance"][value="' + value + '"]');
+  const color = () => page.locator('.workspace').evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.equal(await color(), 'rgb(8, 10, 18)');
+  await choose('light');
+  assert.equal(await color(), 'rgb(248, 250, 249)');
+  await page.reload();
+  await page.waitForSelector('html[data-appearance="light"]');
+  await page.click('.rail [data-panel="settings"]');
+  assert.ok(await page.isChecked('input[value="light"]'));
+  await choose('dark');
+  assert.equal(await color(), 'rgb(16, 21, 23)');
+  await choose('desktop');
+  await page.getByText('Test forest', { exact: true }).waitFor();
+  await page.fill('input[name="workspace"]', 'unsaved workspace');
+  desktopPalette = { name: 'Test ocean', colors: { ...desktopPalette.colors, background: '#202030' } };
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByText('Test ocean', { exact: true }).waitFor();
+  assert.equal(await color(), 'rgb(32, 32, 48)');
+  assert.equal(await page.inputValue('input[name="workspace"]'), 'unsaved workspace');
+  desktopPalette = null;
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByText('System light', { exact: true }).waitFor();
+  assert.equal(await color(), 'rgb(248, 250, 249)');
   assert.deepEqual(errors, []);
 });

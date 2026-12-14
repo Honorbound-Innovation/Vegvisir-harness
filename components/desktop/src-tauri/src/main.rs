@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod appearance;
 mod bridge;
 mod explorer;
 
@@ -12,6 +13,7 @@ fn main() {
     tauri::Builder::default()
         .manage(BridgeState::default())
         .invoke_handler(tauri::generate_handler![
+            appearance::desktop_palette,
             bridge_status,
             bridge_start,
             bridge_send,

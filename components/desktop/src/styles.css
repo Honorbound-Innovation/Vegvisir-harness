@@ -5,7 +5,7 @@
 :root {
   color-scheme: dark;
   font-family: "Manrope Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  background: #101517;
+  background: rgb(var(--vv-bg, 16 21 23));
 }
 
 * {
@@ -18,8 +18,8 @@ body,
   margin: 0;
   min-height: 100vh;
   overflow: hidden;
-  color: #eceff4;
-  background: #101517;
+  color: rgb(var(--vv-fg, 228 236 236));
+  background: rgb(var(--vv-bg, 16 21 23));
 }
 
 button,
@@ -41,7 +41,7 @@ input:disabled {
 
 @layer components {
   .vv-scrollbar {
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-color: rgb(var(--vv-fg) / 0.36) transparent;
     scrollbar-width: thin;
   }
 
@@ -55,7 +55,7 @@ input:disabled {
   }
 
   .vv-scrollbar::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.18);
+    background: rgb(var(--vv-fg) / 0.36);
     border: 3px solid transparent;
     border-radius: 999px;
     background-clip: content-box;
@@ -66,11 +66,11 @@ input:disabled {
   }
 
   .vv-rail-button {
-    @apply vv-focus flex w-full items-center gap-2 rounded-xl border border-transparent px-2.5 py-1.5 text-left text-xs text-vv-muted transition hover:border-vv-line2 hover:bg-white/[0.045] hover:text-vv-text;
+    @apply vv-focus flex w-full items-center gap-2 rounded-xl border border-transparent px-2.5 py-1.5 text-left text-xs text-vv-muted transition hover:border-vv-line2 hover:bg-vv-text/[0.045] hover:text-vv-text;
   }
 
   .vv-rail-button-active {
-    @apply border-vv-line2 bg-white/[0.07] text-vv-text shadow-glow;
+    @apply border-vv-line2 bg-vv-text/[0.07] text-vv-text shadow-glow;
   }
 
   .vv-panel {
@@ -78,31 +78,31 @@ input:disabled {
   }
 
   .vv-soft-panel {
-    @apply rounded-[1.05rem] border border-vv-line bg-white/[0.035] backdrop-blur-xl;
+    @apply rounded-[1.05rem] border border-vv-line bg-vv-text/[0.035] backdrop-blur-xl;
   }
 
   .vv-pill {
-    @apply inline-flex items-center gap-1.5 rounded-full border border-vv-line bg-white/[0.045] px-2 py-1 text-[0.68rem] text-vv-muted;
+    @apply inline-flex items-center gap-1.5 rounded-full border border-vv-line bg-vv-text/[0.045] px-2 py-1 text-[0.68rem] text-vv-muted;
   }
 
   .vv-action {
-    @apply vv-focus inline-flex items-center justify-center gap-1.5 rounded-lg border border-vv-line bg-white/[0.055] px-2.5 py-1.5 text-xs font-semibold text-vv-text transition hover:border-vv-line2 hover:bg-white/[0.09];
+    @apply vv-focus inline-flex items-center justify-center gap-1.5 rounded-lg border border-vv-line bg-vv-text/[0.055] px-2.5 py-1.5 text-xs font-semibold text-vv-text transition hover:border-vv-line2 hover:bg-vv-text/[0.09];
   }
 
   .vv-action-primary {
-    @apply border-white/10 bg-vv-text text-vv-bg hover:bg-white;
+    @apply border-vv-text/10 bg-vv-text text-vv-bg hover:bg-white;
   }
 
   .vv-action-danger {
-    @apply border-vv-red/40 bg-vv-red/10 text-red-100 hover:border-vv-red/70 hover:bg-vv-red/20;
+    @apply border-vv-red/40 bg-vv-red/10 text-vv-red hover:border-vv-red/70 hover:bg-vv-red/20;
   }
 
   .vv-code {
-    @apply font-mono text-[0.78rem] leading-5 text-slate-200;
+    @apply font-mono text-[0.78rem] leading-5 text-vv-text;
   }
 
   .vv-chat-markdown {
-    @apply whitespace-pre-wrap break-words text-[0.9rem] leading-6 text-slate-200;
+    @apply whitespace-pre-wrap break-words text-[0.9rem] leading-6 text-vv-text;
   }
 
   .vv-chat-markdown + .vv-chat-markdown,
@@ -113,7 +113,7 @@ input:disabled {
   }
 
   .vv-chat-inline-code {
-    @apply rounded-md border border-vv-line bg-black/30 px-1.5 py-0.5 font-mono text-[0.82em] text-vv-cyan;
+    @apply rounded-md border border-vv-line bg-vv-inset/30 px-1.5 py-0.5 font-mono text-[0.82em] text-vv-cyan;
   }
 
   .vv-chat-code-block {
@@ -121,7 +121,7 @@ input:disabled {
   }
 
   .vv-chat-code-header {
-    @apply flex items-center justify-between border-b border-vv-line bg-white/[0.045] px-3 py-1.5 font-mono text-[0.66rem] uppercase tracking-[0.18em] text-vv-muted;
+    @apply flex items-center justify-between border-b border-vv-line bg-vv-text/[0.045] px-3 py-1.5 font-mono text-[0.66rem] uppercase tracking-[0.18em] text-vv-muted;
   }
 
   .vv-chat-code-block pre {
@@ -171,57 +171,57 @@ input:disabled {
 
 /* Runtime-generated syntax classes must stay outside Tailwind @layer so purge does not remove them. */
 .vv-syntax-comment {
-  color: #64748b;
+  color: rgb(var(--vv-dim));
   font-style: italic;
 }
 
 .vv-syntax-keyword {
-  color: #ff2e7e;
+  color: rgb(var(--vv-red));
   font-weight: 650;
 }
 
 .vv-syntax-number {
-  color: #ffc857;
+  color: rgb(var(--vv-amber));
 }
 
 .vv-syntax-string {
-  color: #5dffa2;
+  color: rgb(var(--vv-green));
 }
 
 .vv-syntax-function {
-  color: #75d7ff;
+  color: rgb(var(--vv-accent));
 }
 
 .vv-syntax-type,
 .vv-syntax-builtin {
-  color: #c4b5fd;
+  color: rgb(var(--vv-purple));
 }
 
 .vv-syntax-property,
 .vv-syntax-attr {
-  color: #93c5fd;
+  color: rgb(var(--vv-blue));
 }
 
 .vv-syntax-operator,
 .vv-syntax-punctuation {
-  color: #94a3b8;
+  color: rgb(var(--vv-muted));
 }
 
 .vv-syntax-diff-add {
-  color: #5dffa2;
+  color: rgb(var(--vv-green));
 }
 
 .vv-syntax-diff-delete {
-  color: #ff5d6c;
+  color: rgb(var(--vv-red));
 }
 
 .vv-syntax-diff-meta {
-  color: #75d7ff;
+  color: rgb(var(--vv-accent));
   font-weight: 650;
 }
 
 .vv-syntax-tag {
-  color: #ff2e7e;
+  color: rgb(var(--vv-red));
   font-weight: 650;
 }
 
@@ -233,8 +233,8 @@ input:disabled {
   display: inline-block;
   width: 0.72rem;
   height: 0.72rem;
-  border: 2px solid rgba(117, 215, 255, 0.32);
-  border-top-color: #75d7ff;
+  border: 2px solid rgb(var(--vv-accent) / 0.32);
+  border-top-color: rgb(var(--vv-accent));
   border-radius: 999px;
   animation: vv-spin 850ms linear infinite;
   vertical-align: -0.1rem;
@@ -247,10 +247,10 @@ input:disabled {
   height: 2.25rem;
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid rgba(117, 215, 255, 0.28);
+  border: 1px solid rgb(var(--vv-accent) / 0.28);
   border-radius: 999px;
-  background: radial-gradient(circle at 50% 50%, rgba(117, 215, 255, 0.20), rgba(117, 215, 255, 0.04) 58%, transparent 60%);
-  box-shadow: 0 0 26px rgba(117, 215, 255, 0.16);
+  background: radial-gradient(circle at 50% 50%, rgb(var(--vv-accent) / 0.20), rgb(var(--vv-accent) / 0.04) 58%, transparent 60%);
+  box-shadow: 0 0 26px rgb(var(--vv-accent) / 0.16);
 }
 
 .vv-chat-spinner::before,
@@ -259,15 +259,15 @@ input:disabled {
   position: absolute;
   inset: 0.32rem;
   border: 2px solid transparent;
-  border-top-color: #75d7ff;
-  border-right-color: rgba(255, 46, 126, 0.72);
+  border-top-color: rgb(var(--vv-accent));
+  border-right-color: rgb(var(--vv-red) / 0.72);
   border-radius: inherit;
   animation: vv-spin 900ms linear infinite;
 }
 
 .vv-chat-spinner::after {
   inset: 0.78rem;
-  border-top-color: #5dffa2;
+  border-top-color: rgb(var(--vv-green));
   border-right-color: transparent;
   animation-duration: 620ms;
   animation-direction: reverse;
@@ -282,16 +282,16 @@ input:disabled {
   content: "";
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(117, 215, 255, 0.08), transparent);
+  background: linear-gradient(90deg, transparent, rgb(var(--vv-accent) / 0.08), transparent);
   transform: translateX(-100%);
   animation: vv-working-sweep 1.8s ease-in-out infinite;
   pointer-events: none;
 }
 
 .vv-working-pill {
-  border-color: rgba(117, 215, 255, 0.35);
-  background: rgba(117, 215, 255, 0.08);
-  box-shadow: 0 0 22px rgba(117, 215, 255, 0.10);
+  border-color: rgb(var(--vv-accent) / 0.35);
+  background: rgb(var(--vv-accent) / 0.08);
+  box-shadow: 0 0 22px rgb(var(--vv-accent) / 0.10);
 }
 
 .vv-working-dots {

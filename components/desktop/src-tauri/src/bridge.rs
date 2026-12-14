@@ -83,7 +83,7 @@ fn bridge_log_path() -> PathBuf {
     let base = env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/state")))
-        .unwrap_or_else(|| env::temp_dir());
+        .unwrap_or_else(env::temp_dir);
     base.join("vegvisir-desktop").join(BRIDGE_LOG_FILE_NAME)
 }
 
@@ -630,7 +630,6 @@ pub async fn bridge_restart(
     .map_err(|error| error.to_string())?
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -672,7 +671,9 @@ mod tests {
         let expected_suffix = Path::new("target").join("debug").join(dev_binary);
         let candidates = development_binary_candidates(&binary_name_variants("vegvisir"));
         assert!(
-            candidates.iter().any(|path| path.ends_with(&expected_suffix)),
+            candidates
+                .iter()
+                .any(|path| path.ends_with(&expected_suffix)),
             "expected a candidate ending with {}, got {candidates:?}",
             expected_suffix.display()
         );

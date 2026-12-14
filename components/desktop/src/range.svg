@@ -5,26 +5,26 @@
   </linearGradient>
   <linearGradient id="haze"><stop stop-color="white" stop-opacity="0"/><stop offset=".28" stop-color="white"/><stop offset=".72" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
   <mask id="fade"><path fill="url(#haze)" d="M0 0h600v196H0z"/></mask>
-  <pattern id="rock" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6l6-6" stroke="#9cf7df" stroke-width=".6" opacity=".4"/></pattern>
+  <pattern id="rock" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6l6-6" stroke="var(--accent)" stroke-width=".6" opacity=".4"/></pattern>
   <path id="peak" d="M20 155l82-32 18 5 42-25 14 2 44-26 21 8 32-24 47 39 21-10 10 2 39-30 55 46 15-5 36 25 73 25Z"/>
   <path id="pine" d="M0 0l-4 13 2-1-5 10 3-1-5 10 8-2v5h2v-5l8 2-5-10 3 1-5-10 2 1Z"/>
   <g id="woods"><use href="#pine" transform="translate(0 12) scale(.7)"/><use href="#pine" x="11"/><use href="#pine" transform="translate(20 15) scale(.65)"/><use href="#pine" x="32" y="6"/></g>
  </defs>
  <g mask="url(#fade)">
-  <g stroke="#7cb5ac" stroke-width=".75" opacity=".55">
+  <g stroke="var(--accent)" stroke-width=".75" opacity=".55">
    <circle cx="300" cy="128" r="101" stroke-dasharray="1 6"/>
    <circle cx="300" cy="128" r="92"/><path d="M300 19v38M154 62h95m-50-8h23m148 28h92m-61-8h78M89 87h99M56 94h79"/>
    <path d="M155 75v10m-5-5h10m284-42v10m-5-5h10M250 28v7m-4-3h8"/>
   </g>
-  <path d="M300 2l5 15-5-3-5 3z" fill="#84dac5"/>
+  <path d="M300 2l5 15-5-3-5 3z" fill="var(--accent)"/>
   <circle cx="300" cy="106" r="54" fill="url(#sky)"/>
-  <use href="#peak" fill="#24514f" stroke="#7cbaaf"/><use href="#peak" fill="url(#rock)"/>
-  <path fill="#85bfaf" d="M273 63l-10 23 12-8 13 15-5-11 37 20-47-39Zm117 1-14 24 13-7 6 8 1-10 31 19zM220 79l-25 26 26-16 8 5z"/>
-  <path fill="#173c3c" stroke="#5d9d91" d="M0 117l94-17 95 38 56-33 12 4 14-6 33 19 21-3 42-17 20 7 70-20 68 30 75-7v49H0Z"/>
-  <path fill="#102327" d="M0 136l97-8 82 5 42-11 69 29 100-29 27 6 68-14 115 33v21H0Z"/>
-  <g fill="#0e1b20"><use href="#woods" x="115" y="106"/><use href="#woods" x="150" y="112"/><use href="#woods" x="186" y="119"/><use href="#woods" x="390" y="117"/><use href="#woods" x="425" y="102"/><use href="#woods" x="459" y="94"/></g>
-  <path fill="#101517" d="M0 126l131 12 130 15 33 4 96-12 85-16 125 2v65H0Z"/>
-  <g stroke="#569286" stroke-linecap="round"><path d="M77 138l131 13 45 4m133-6 87-13m-279 24h199m-164 6h102m12 0h29m-119 6h57m21 0h15m-60 7h40"/></g>
+  <use href="#peak" fill="color-mix(in srgb, var(--accent) 31%, rgb(var(--vv-bg)))" stroke="var(--accent)"/><use href="#peak" fill="url(#rock)"/>
+  <path fill="var(--accent)" d="M273 63l-10 23 12-8 13 15-5-11 37 20-47-39Zm117 1-14 24 13-7 6 8 1-10 31 19zM220 79l-25 26 26-16 8 5z"/>
+  <path fill="color-mix(in srgb, var(--accent) 20%, rgb(var(--vv-bg)))" stroke="var(--accent)" d="M0 117l94-17 95 38 56-33 12 4 14-6 33 19 21-3 42-17 20 7 70-20 68 30 75-7v49H0Z"/>
+  <path fill="color-mix(in srgb, var(--accent) 10%, rgb(var(--vv-bg)))" d="M0 136l97-8 82 5 42-11 69 29 100-29 27 6 68-14 115 33v21H0Z"/>
+  <g fill="color-mix(in srgb, var(--accent) 6%, rgb(var(--vv-bg)))"><use href="#woods" x="115" y="106"/><use href="#woods" x="150" y="112"/><use href="#woods" x="186" y="119"/><use href="#woods" x="390" y="117"/><use href="#woods" x="425" y="102"/><use href="#woods" x="459" y="94"/></g>
+  <path fill="rgb(var(--vv-bg))" d="M0 126l131 12 130 15 33 4 96-12 85-16 125 2v65H0Z"/>
+  <g stroke="var(--accent)" stroke-linecap="round"><path d="M77 138l131 13 45 4m133-6 87-13m-279 24h199m-164 6h102m12 0h29m-119 6h57m21 0h15m-60 7h40"/></g>
   <path stroke="#f9b77b" stroke-width="2" d="M272 155h56m-50 5h36m-29 6h35m-34 6h19m-10 7h14m-13 6h7"/>
  </g>
 </svg>
