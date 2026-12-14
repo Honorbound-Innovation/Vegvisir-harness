@@ -37,7 +37,7 @@ done
 scripts/check.sh
 ```
 
-Use `CHROMIUM_PATH=/usr/bin/chromium scripts/check.sh` to select a system browser for the desktop test. The script redirects the test home, XDG directories, temporary files and Vegvisir data to a fresh directory. It retains Cargo, Rustup and Playwright caches. Use this script for a full run so the tests do not pick up your usual SSO, sessions or memory. It covers the Rust workspace, standalone MSP, offline benchmarks, built-in evals, USRL, Solarium, the compiled desktop frontend, and native Tauri unit tests. GitHub Actions runs the same script for pull requests and pushes to dev and main.
+Use `CHROMIUM_PATH=/usr/bin/chromium scripts/check.sh` to select a system browser for the desktop test. The script redirects the test home, XDG directories, temporary files and Vegvisir data to a fresh directory. It retains Cargo, Rustup and Playwright caches. Use this script for a full run so the tests do not pick up your usual SSO, sessions or memory. It covers the Rust workspace, standalone MSP, offline benchmarks, built-in evals, USRL, Solarium, the compiled desktop frontend, and native Tauri unit tests. GitHub Actions runs the same script for pull requests and pushes to dev and main. When a hosted runner denies Bubblewrap UID mapping, the script reports the five affected process integration tests as skipped. Run locally with a working Bubblewrap installation for this coverage. The policy and configuration tests always run.
 
 ## Build
 
